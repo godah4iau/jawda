@@ -7,7 +7,7 @@
 <title>لوحة الإدارة — منصة ملفات المقررات</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -174,7 +174,7 @@ function openTab(name) {
 async function loadCache() {
   const [doctors, courses, links] = await Promise.all([
     q(sb.from('doctors').select('id,name,email,section,active,code_created_at,notes').order('name')),
-    q(sb.from('courses').select('id,name,code,active,sort,notes').order('sort').order('name')),
+    q(sb.from('courses').select('id,name,code,active,sort,notes,coordinator_id').order('sort').order('name')),
     q(sb.from('course_doctors').select('course_id,doctor_id'))
   ]);
   CACHE = { doctors, courses, links };
@@ -397,12 +397,14 @@ async function loadCourses() {
     '</div><p class="muted" style="margin:6px 0 0">يأخذ المقرر الجديد الملفات المطلوبة من «القائمة الافتراضية»، ثم تعدّلها له متى شئت.</p></div>' +
     '<div class="card"><h2>المقررات (' + CACHE.courses.length + ')</h2>' +
       '<div style="margin:10px 0"><input type="text" placeholder="بحث..." oninput="filterRows(this, \'courseTable\')"></div>' +
-      '<div class="table-wrap"><table id="courseTable"><thead><tr><th>المقرر</th><th>الرمز</th><th>الأساتذة</th><th>الملفات المطلوبة</th><th>الحالة</th><th></th></tr></thead><tbody>' +
+      '<div class="table-wrap"><table id="courseTable"><thead><tr><th>المقرر</th><th>الرمز</th><th>الأساتذة</th><th>المنسق</th><th>الملفات المطلوبة</th><th>الحالة</th><th></th></tr></thead><tbody>' +
       CACHE.courses.map(c => {
         const ts = teachers(c.id);
         const sc = slots.filter(s => s.course_id === c.id && s.active).length;
         return '<tr><td>' + esc(c.name) + '</td><td dir="ltr" style="text-align:right">' + esc(c.code || '') + '</td>' +
           '<td>' + (ts.length ? ts.map(t => esc(t.name) + (t.section ? ' <span class="muted">(' + esc(t.section) + ')</span>' : '')).join('<br>') : '<span class="badge b-miss">لا أحد</span>') + '</td>' +
+          '<td>' + (function () { const co = CACHE.doctors.find(d => d.id === c.coordinator_id);
+              return co ? esc(co.name) : (ts.length > 1 ? '<span class="badge b-miss">لم يُحدَّد</span>' : '<span class="muted">—</span>'); })() + '</td>' +
           '<td>' + sc + ' خانة</td>' +
           '<td>' + (c.active ? '<span class="badge b-ok">نشط</span>' : '<span class="badge b-opt">موقوف</span>') + '</td>' +
           '<td style="white-space:nowrap">' +
@@ -427,13 +429,18 @@ function editCourse(id) {
   modal('<h2>تعديل المقرر</h2>' +
     '<label>الاسم</label><input type="text" id="ec_n" value="' + esc(c.name) + '">' +
     '<label style="margin-top:8px">الرمز</label><input type="text" id="ec_c" dir="ltr" value="' + esc(c.code || '') + '">' +
+    '<label style="margin-top:8px">منسق المقرر</label><select id="ec_co"><option value="">— بلا منسق —</option>' +
+      CACHE.links.filter(l => l.course_id === id).map(l => CACHE.doctors.find(d => d.id === l.doctor_id)).filter(Boolean)
+        .map(d => '<option value="' + d.id + '"' + (d.id === c.coordinator_id ? ' selected' : '') + '>' + esc(d.name) + '</option>').join('') +
+    '</select><div class="muted">المنسق يرى ملفات أساتذة المقرر، ويرفع الملف الموحد وحده.</div>' +
     '<label style="margin-top:8px">الترتيب</label><input type="number" id="ec_s" value="' + (c.sort || 0) + '">' +
     '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="saveCourse(\'' + id + '\')">حفظ</button></div>' +
     '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>');
 }
 async function saveCourse(id) {
   try {
-    await q(sb.from('courses').update({ name: norm($('ec_n').value), code: norm($('ec_c').value) || null, sort: Number($('ec_s').value) || 0 }).eq('id', id));
+    await q(sb.from('courses').update({ name: norm($('ec_n').value), code: norm($('ec_c').value) || null,
+      sort: Number($('ec_s').value) || 0, coordinator_id: $('ec_co').value || null }).eq('id', id));
     closeModal(); toast('تم الحفظ'); loadCourses();
   } catch (e) { toast(errMsg(e), 5000); }
 }
@@ -459,6 +466,8 @@ async function saveTeachers(courseId) {
   try {
     if (add.length) await q(sb.from('course_doctors').insert(add));
     if (del.length) await q(sb.from('course_doctors').delete().eq('course_id', courseId).in('doctor_id', del));
+    const co = CACHE.courses.find(c => c.id === courseId).coordinator_id;
+    if (co && del.indexOf(co) !== -1) await q(sb.from('courses').update({ coordinator_id: null }).eq('id', courseId));
     closeModal(); toast('تم الحفظ'); loadCourses();
   } catch (e) { toast(errMsg(e), 5000); }
 }

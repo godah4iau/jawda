@@ -4,9 +4,433 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>منصة ملفات المقررات</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
 </head>
-<body style="font-family:Tahoma,sans-serif;text-align:center;padding:40px">
-<h1>منصة ملفات المقررات</h1>
-<p>صفحة تجريبية، والحمد لله.</p>
+<body>
+
+<header class="topbar">
+  <h1 id="title">منصة ملفات المقررات</h1>
+  <div class="row auto hidden" id="userbar" style="align-items:center; flex:0 0 auto">
+    <span class="who" id="who"></span>
+    <button class="btn-sm" onclick="refresh(true)">تحديث</button>
+    <button class="btn-sm" onclick="logout()">خروج</button>
+  </div>
+</header>
+
+<!-- شاشة الدخول -->
+<section id="loginView" class="wrap hidden">
+  <div class="card login-box">
+    <h2>أهلًا بك</h2>
+    <p class="muted">اكتب رمز الدخول الذي وصلك، ثم اضغط «دخول».</p>
+    <form onsubmit="event.preventDefault(); doLogin();">
+      <input type="text" id="codeInput" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <label style="margin-top:10px; display:flex; gap:6px; align-items:center; justify-content:center; color:var(--ink)">
+        <input type="checkbox" id="remember" checked> تذكّرني على هذا الجهاز
+      </label>
+      <button class="btn-primary" id="loginBtn" type="submit">دخول</button>
+      <div class="err" id="loginErr"></div>
+    </form>
+  </div>
+</section>
+
+<!-- شاشة التحميل -->
+<section id="loadingView" class="wrap" style="text-align:center; padding-top:80px">
+  <span class="spinner"></span> <span class="muted">جارٍ التحميل...</span>
+</section>
+
+<!-- صفحة الدكتور -->
+<main id="appView" class="wrap hidden">
+  <div id="welcome" class="muted" style="margin-bottom:12px"></div>
+  <div id="summary"></div>
+  <div id="announcements"></div>
+  <div id="courses"></div>
+</main>
+
+<script src="config.js"></script>
+<script>
+'use strict';
+const C = window.APP_CONFIG;
+const MB = 1024 * 1024;
+let CODE = null;
+let DATA = null;
+const busy = {};          // خانات يجري الرفع فيها الآن
+
+const MIME = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png'
+};
+
+// ---------- أدوات ----------
+const $ = id => document.getElementById(id);
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtSize(b) {
+  if (!b && b !== 0) return '';
+  if (b < 1024) return b + ' بايت';
+  if (b < MB) return (b / 1024).toFixed(0) + ' ك.ب';
+  return (b / MB).toFixed(1) + ' م.ب';
+}
+function fmtDate(iso) {
+  try { return new Date(iso).toLocaleDateString('ar-SA', { year: 'numeric', month: 'long', day: 'numeric' }); }
+  catch (e) { return ''; }
+}
+function extOf(name) { return String(name).split('.').pop().toLowerCase(); }
+function toast(msg, ms) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), ms || 3500);
+}
+function store(key, val) {
+  try { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) {}
+}
+function load(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+
+class UserError extends Error {}
+const NET_ERR = 'تعذّر الاتصال بالمنصة. تأكد من اتصالك بالإنترنت، ثم أعد المحاولة.';
+
+// ---------- الاتصال ----------
+async function rpc(name, args) {
+  let r;
+  try {
+    r = await fetch(C.SUPABASE_URL + '/rest/v1/rpc/' + name, {
+      method: 'POST',
+      headers: { apikey: C.SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify(args)
+    });
+  } catch (e) { throw new UserError(NET_ERR); }
+  if (!r.ok) throw new UserError('حدث خلل في قراءة البيانات، فأعد المحاولة بعد قليل.');
+  return r.json();
+}
+
+// طلب إلى سكربت الرفع، مع شريط تقدم اختياري
+function scriptCall(payload, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', C.SCRIPT_URL);
+    x.setRequestHeader('Content-Type', 'text/plain;charset=utf-8');
+    x.timeout = 5 * 60 * 1000;
+    if (onProgress) x.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    x.onload = () => {
+      try { resolve(JSON.parse(x.responseText)); }
+      catch (e) { reject(new UserError('وصل رد غير مفهوم من المنصة، فأعد المحاولة.')); }
+    };
+    x.onerror = () => reject(new UserError(NET_ERR));
+    x.ontimeout = () => reject(new UserError('استغرق الاتصال وقتًا طويلًا، فأعد المحاولة.'));
+    x.send(JSON.stringify(payload));
+  });
+}
+
+async function withRetry(fn, tries) {
+  let last;
+  for (let i = 0; i < (tries || 3); i++) {
+    try { return await fn(); }
+    catch (e) { last = e; await new Promise(r => setTimeout(r, 1500 * (i + 1))); }
+  }
+  throw last;
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+    fr.onerror = () => reject(new UserError('تعذّرت قراءة الملف من جهازك.'));
+    fr.readAsDataURL(blob);
+  });
+}
+
+// ---------- الدخول ----------
+function show(view) {
+  ['loginView', 'loadingView', 'appView'].forEach(v => $(v).classList.toggle('hidden', v !== view));
+}
+
+async function login(code, remember) {
+  const data = await rpc('doctor_portal', { p_code: code });
+  if (!data) return false;
+  CODE = code; DATA = data;
+  if (remember) store('course_files_code', code);
+  render();
+  show('appView');
+  return true;
+}
+
+async function doLogin() {
+  const code = $('codeInput').value.trim();
+  $('loginErr').textContent = '';
+  if (code.replace(/[^A-Za-z0-9]/g, '').length < 8) {
+    $('loginErr').textContent = 'الرمز قصير، فتأكد منه ثم أعد كتابته.';
+    return;
+  }
+  $('loginBtn').disabled = true;
+  try {
+    const ok = await login(code, $('remember').checked);
+    if (!ok) $('loginErr').textContent = 'الرمز غير صحيح. تأكد منه، وإن استمرت المشكلة فتواصل مع وحدة الجودة.';
+  } catch (e) {
+    $('loginErr').textContent = e.message || NET_ERR;
+  } finally {
+    $('loginBtn').disabled = false;
+  }
+}
+
+function logout() {
+  store('course_files_code', null);
+  CODE = null; DATA = null;
+  $('userbar').classList.add('hidden');
+  $('codeInput').value = '';
+  show('loginView');
+}
+
+async function refresh(manual) {
+  if (!CODE) return;
+  const y = window.scrollY;
+  try {
+    const data = await rpc('doctor_portal', { p_code: CODE });
+    if (!data) { logout(); return; }
+    DATA = data;
+    render();
+    window.scrollTo(0, y);
+    if (manual) toast('تم التحديث');
+  } catch (e) {
+    toast(e.message || NET_ERR);
+  }
+}
+
+// ---------- العرض ----------
+function slotDone(s) { return s.files && s.files.length > 0; }
+
+function render() {
+  const d = DATA;
+  const st = d.settings || {};
+  if (st.platform_title) { $('title').textContent = st.platform_title; document.title = st.platform_title; }
+  $('who').textContent = d.doctor.name;
+  $('userbar').classList.remove('hidden');
+  $('welcome').textContent = st.welcome_text || '';
+
+  // الملخص
+  let total = 0, done = 0;
+  const missing = [];
+  d.courses.forEach(c => {
+    const miss = [];
+    c.slots.forEach(s => {
+      if (!s.required) return;
+      total++;
+      if (slotDone(s)) done++; else miss.push(s.title);
+    });
+    if (miss.length) missing.push({ course: c, miss });
+  });
+  const pct = total ? Math.round(done * 100 / total) : 0;
+  let html = '';
+  if (!d.courses.length) {
+    html = '<div class="notice info">لا توجد مقررات مسجّلة باسمك حتى الآن. إن كان هذا خطأً فتواصل مع وحدة الجودة.</div>';
+  } else if (done === total) {
+    html = '<div class="notice good"><b>اكتملت ملفاتك المطلوبة كلها.</b> جزاك الله خيرًا على تعاونك.</div>';
+  } else {
+    html = '<div class="notice warn"><b>الملفات المطلوبة الناقصة: ' + (total - done) + ' من ' + total + '</b><ul>' +
+      missing.map(m => '<li>' + esc(m.course.name) + ': ' + m.miss.map(esc).join('، ') + '</li>').join('') +
+      '</ul></div>';
+  }
+  if (total) {
+    html += '<div class="card"><div class="row" style="align-items:center"><div><b>نسبة الإنجاز: ' + pct + '%</b>' +
+      ' <span class="muted">(' + done + ' من ' + total + ')</span></div></div>' +
+      '<div class="progress" style="margin-top:8px"><div style="width:' + pct + '%"></div></div></div>';
+  }
+  $('summary').innerHTML = html;
+
+  // الإعلانات
+  $('announcements').innerHTML = (d.announcements || []).map(a =>
+    '<div class="notice info"><b>' + esc(a.title) + '</b>' + (a.body ? '<div style="white-space:pre-line">' + esc(a.body) + '</div>' : '') + '</div>'
+  ).join('');
+
+  // المقررات
+  const accept = (st.allowed_extensions || []).map(e => '.' + e).join(',');
+  $('courses').innerHTML = d.courses.map(c => {
+    const req = c.slots.filter(s => s.required);
+    const cdone = req.filter(slotDone).length;
+    const cp = req.length ? Math.round(cdone * 100 / req.length) : 0;
+    return '<section class="card">' +
+      '<div class="slot-head"><h2 style="margin:0">' + esc(c.name) + (c.code ? ' <span class="muted">(' + esc(c.code) + ')</span>' : '') + '</h2>' +
+      '<span class="badge ' + (cdone === req.length ? 'b-ok' : 'b-part') + '">' + cdone + ' من ' + req.length + '</span></div>' +
+      '<div class="progress" style="margin:10px 0 6px"><div style="width:' + cp + '%"></div></div>' +
+      c.slots.map(s => renderSlot(s, accept)).join('') +
+      '</section>';
+  }).join('');
+}
+
+function renderSlot(s, accept) {
+  const has = slotDone(s);
+  const badge = has ? '<span class="badge b-ok">مرفوع ✓</span>'
+    : s.required ? '<span class="badge b-miss">ناقص</span>'
+    : '<span class="badge b-opt">اختياري</span>';
+  const shared = s.shared ? ' <span class="badge b-info">مشترك بين أساتذة المقرر</span>' : '';
+  const files = (s.files || []).map(f =>
+    '<div class="file">' +
+      '<span class="name">📄 ' + esc(f.file_name) + '</span>' +
+      '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) +
+        (f.mine ? '' : ' · رفعه: ' + esc(f.uploader || '')) + '</span>' +
+      '<button class="btn-sm" onclick="openFile(\'' + f.id + '\')">فتح</button>' +
+      (f.mine ? '<button class="btn-sm" onclick="pickFile(\'' + s.id + '\', \'' + f.id + '\')">استبدال</button>' +
+                '<button class="btn-sm btn-danger" onclick="deleteFile(\'' + f.id + '\', this)">حذف</button>' : '') +
+    '</div>').join('');
+  const isBusy = !!busy[s.id];
+  return '<div class="slot" id="slot-' + s.id + '">' +
+    '<div class="slot-head"><div><div class="slot-title">' + esc(s.title) + '</div>' +
+      (s.description ? '<div class="slot-desc">' + esc(s.description) + '</div>' : '') + '</div>' +
+      '<div>' + badge + shared + '</div></div>' +
+    files +
+    '<div style="margin-top:8px">' +
+      '<button class="btn-sm ' + (has || !s.required ? '' : 'btn-primary') + '" ' + (isBusy ? 'disabled' : '') +
+        ' onclick="pickFile(\'' + s.id + '\')">' + (has ? 'إضافة ملف آخر' : 'رفع ملف') + '</button>' +
+    '</div>' +
+    '<div class="uploading" id="up-' + s.id + '"></div>' +
+    '<input type="file" class="hidden" id="in-' + s.id + '" accept="' + esc(accept) + '">' +
+  '</div>';
+}
+
+// ---------- الرفع ----------
+function pickFile(slotId, replaceId) {
+  if (busy[slotId]) return;
+  const inp = $('in-' + slotId);
+  inp.value = '';
+  inp.onchange = () => { if (inp.files && inp.files[0]) uploadFile(slotId, inp.files[0], replaceId); };
+  inp.click();
+}
+
+function setUp(slotId, html) { const el = $('up-' + slotId); if (el) el.innerHTML = html; }
+
+async function uploadFile(slotId, file, replaceId) {
+  const st = DATA.settings || {};
+  const allowed = (st.allowed_extensions || []).map(String);
+  const maxMb = Number(st.max_file_mb || 30);
+  const ext = extOf(file.name);
+
+  if (allowed.length && allowed.indexOf(ext) === -1) {
+    setUp(slotId, '<div class="err">نوع الملف غير مقبول. الأنواع المقبولة: ' + esc(allowed.join('، ')) + '</div>');
+    return;
+  }
+  if (file.size === 0) { setUp(slotId, '<div class="err">الملف فارغ، فاختر ملفًا آخر.</div>'); return; }
+  if (file.size > maxMb * MB) {
+    setUp(slotId, '<div class="err">حجم الملف ' + fmtSize(file.size) + '، وهو أكبر من المسموح (' + maxMb + ' ميغابايت). صغّر الملف ثم أعد رفعه.</div>');
+    return;
+  }
+
+  busy[slotId] = true;
+  const slotEl = $('slot-' + slotId);
+  if (slotEl) slotEl.querySelectorAll('button').forEach(b => b.disabled = true);
+  const bar = p => setUp(slotId,
+    '<div class="muted">جارٍ رفع «' + esc(file.name) + '»: ' + Math.round(p * 100) + '%</div>' +
+    '<div class="progress up"><div style="width:' + Math.round(p * 100) + '%"></div></div>');
+  bar(0);
+
+  try {
+    const start = await withRetry(() => scriptCall({
+      action: 'start', code: CODE, slot_id: slotId,
+      file_name: file.name, file_size: file.size,
+      mime_type: file.type || MIME[ext] || 'application/octet-stream'
+    }));
+    if (!start.ok) throw new UserError(start.error);
+
+    const chunk = start.chunk_size || 4 * MB;
+    let offset = 0;
+    while (offset < file.size) {
+      const part = file.slice(offset, offset + chunk);
+      const data = await blobToBase64(part);
+      const base = offset;
+      const res = await withRetry(() => scriptCall(
+        { action: 'chunk', code: CODE, upload_id: start.upload_id, offset: base, data: data },
+        p => bar((base + part.size * p * 0.95) / file.size)
+      ));
+      if (!res.ok) throw new UserError(res.error);
+      offset += part.size;
+      bar(offset / file.size);
+      if (res.done) break;
+    }
+
+    if (replaceId) {
+      try { await scriptCall({ action: 'delete', code: CODE, upload_id: replaceId }); } catch (e) {}
+    }
+    busy[slotId] = false;
+    await refresh();
+    setUp(slotId, '<div class="ok-msg">تم رفع الملف بنجاح ✓</div>');
+    toast('تم رفع «' + file.name + '» بنجاح');
+  } catch (e) {
+    busy[slotId] = false;
+    if (slotEl) slotEl.querySelectorAll('button').forEach(b => b.disabled = false);
+    const msg = e instanceof UserError ? e.message : 'لم يكتمل الرفع، فأعد المحاولة.';
+    setUp(slotId, '<div class="err">' + esc(msg) + '</div>' +
+      '<button class="btn-sm" style="margin-top:6px" id="retry-' + slotId + '">أعد المحاولة</button>');
+    const rb = $('retry-' + slotId);
+    if (rb) rb.onclick = () => uploadFile(slotId, file, replaceId);
+  }
+}
+
+// ---------- الفتح والحذف ----------
+async function openFile(uploadId) {
+  const w = window.open('', '_blank');
+  if (w) w.document.write('<p dir="rtl" style="font-family:Tahoma;text-align:center;margin-top:60px">جارٍ فتح الملف...</p>');
+  toast('جارٍ فتح الملف...');
+  try {
+    const r = await scriptCall({ action: 'open', code: CODE, upload_id: uploadId });
+    if (!r.ok) throw new UserError(r.error);
+    const bin = atob(r.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: r.mime_type || 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const viewable = /pdf|image/.test(r.mime_type || '');
+    if (w && viewable) {
+      w.location.href = url;
+    } else {
+      if (w) w.close();
+      const a = document.createElement('a');
+      a.href = url; a.download = r.file_name || 'file';
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+  } catch (e) {
+    if (w) w.close();
+    toast(e.message || NET_ERR, 5000);
+  }
+}
+
+async function deleteFile(uploadId, btn) {
+  if (!confirm('هل تريد حذف هذا الملف؟\nيُنقل إلى سلة المحذوفات، ويمكن لوحدة الجودة استرجاعه.')) return;
+  btn.disabled = true;
+  try {
+    const r = await scriptCall({ action: 'delete', code: CODE, upload_id: uploadId });
+    if (!r.ok) throw new UserError(r.error);
+    await refresh();
+    toast('تم حذف الملف');
+  } catch (e) {
+    btn.disabled = false;
+    toast(e.message || NET_ERR, 5000);
+  }
+}
+
+// ---------- البدء ----------
+(async function init() {
+  let code = null, fromLink = false;
+  const m = location.hash.match(/(?:code|k)=([A-Za-z0-9-]+)/);
+  if (m) { code = m[1]; fromLink = true; history.replaceState(null, '', location.pathname + location.search); }
+  if (!code) code = load('course_files_code');
+  if (code) {
+    try {
+      if (await login(code, true)) return;
+      if (fromLink) $('loginErr').textContent = 'رابط الدخول غير صالح. اكتب رمزك هنا، أو تواصل مع وحدة الجودة.';
+      store('course_files_code', null);
+    } catch (e) {
+      $('loginErr').textContent = e.message || NET_ERR;
+    }
+  }
+  show('loginView');
+})();
+</script>
 </body>
 </html>

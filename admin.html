@@ -46,6 +46,7 @@
     <button data-tab="templates">القائمة الافتراضية للملفات</button>
     <button data-tab="files">الملفات المرفوعة</button>
     <button data-tab="news">الإعلانات ولوحة الحالة</button>
+    <button data-tab="mail">التذكير بالبريد</button>
     <button data-tab="import">إدخال جماعي</button>
   </nav>
   <div id="tab-track"></div>
@@ -54,6 +55,7 @@
   <div id="tab-templates" class="hidden"></div>
   <div id="tab-files" class="hidden"></div>
   <div id="tab-news" class="hidden"></div>
+  <div id="tab-mail" class="hidden"></div>
   <div id="tab-import" class="hidden"></div>
 </main>
 
@@ -166,10 +168,10 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => openTab
 function openTab(name) {
   TAB = name;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-  ['track', 'doctors', 'courses', 'templates', 'files', 'news', 'import'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
+  ['track', 'doctors', 'courses', 'templates', 'files', 'news', 'mail', 'import'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
   const el = $('tab-' + name);
   el.innerHTML = '<div class="card"><span class="spinner"></span> جارٍ التحميل...</div>';
-  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, news: loadNews, import: loadImport }[name];
+  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, news: loadNews, mail: loadMail, import: loadImport }[name];
   fn().catch(e => { el.innerHTML = '<div class="card err">' + esc(errMsg(e)) + '</div>'; });
 }
 
@@ -734,6 +736,109 @@ async function saveNews(id) {
     await q(sb.from('announcements').update({ title, body: $('en_b').value.trim() || null }).eq('id', id));
     closeModal(); toast('تم الحفظ'); loadNews();
   } catch (e) { toast(errMsg(e), 5000); }
+}
+
+// =====================================================
+// التذكير بالبريد
+// =====================================================
+const DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const MAIL_KEYS = ['reminder_enabled', 'reminder_weekday', 'reminder_subject', 'reminder_intro', 'reminder_signature',
+  'reminder_sender_name', 'reminder_reply_to', 'portal_url', 'last_reminder'];
+let MAILSET = {};
+async function loadMail() {
+  const rows = await q(sb.from('settings').select('key,value').in('key', MAIL_KEYS));
+  MAILSET = {}; rows.forEach(r => MAILSET[r.key] = r.value);
+  const v = k => esc(MAILSET[k] == null ? '' : MAILSET[k]);
+  $('tab-mail').innerHTML =
+    '<div class="card"><h2>إعدادات التذكير</h2>' +
+      '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="m_on" ' +
+        (MAILSET.reminder_enabled === true ? 'checked' : '') + '> تشغيل التذكير الأسبوعي</label>' +
+      '<p class="muted" style="margin:4px 0 10px">يصل التذكير كل أسبوع إلى من لم يكمل ملفاته المطلوبة، وفيه ما بقي عليه في كل مقرر. ومن أكمل لا يصله شيء.</p>' +
+      '<div class="row">' +
+        '<div><label>يوم الإرسال (الساعة 9 صباحًا)</label><select id="m_day">' +
+          DAYS.map((d, i) => '<option value="' + i + '"' + (Number(MAILSET.reminder_weekday || 0) === i ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></div>' +
+        '<div><label>اسم المرسل</label><input type="text" id="m_name" value="' + v('reminder_sender_name') + '"></div>' +
+        '<div><label>بريد الرد (تصل إليه ردود الدكاترة)</label><input type="email" id="m_reply" dir="ltr" value="' + v('reminder_reply_to') + '" placeholder="quality@iau.edu.sa"></div>' +
+      '</div>' +
+      '<label style="margin-top:8px">عنوان الرسالة</label><input type="text" id="m_subj" value="' + v('reminder_subject') + '">' +
+      '<label style="margin-top:8px">أول الرسالة (بعد التحية)</label><textarea id="m_intro" rows="3">' + v('reminder_intro') + '</textarea>' +
+      '<label style="margin-top:8px">آخر الرسالة (التوقيع)</label><textarea id="m_sign" rows="3">' + v('reminder_signature') + '</textarea>' +
+      '<label style="margin-top:8px">رابط المنصة في الرسالة</label><input type="text" id="m_url" dir="ltr" value="' + v('portal_url') + '">' +
+      '<p class="muted" style="margin:6px 0 0">تبدأ الرسالة بتحية الدكتور باسمه، ثم «أول الرسالة»، ثم الملفات الناقصة في كل مقرر، ثم رابط المنصة، ثم التوقيع. ' +
+        'وتُرسل من حساب جوجل الخاص بالمنصة، ويصل الرد إلى «بريد الرد».</p>' +
+      '<div style="margin-top:12px"><button class="btn-primary" onclick="saveMail(this)">حفظ الإعدادات</button></div>' +
+    '</div>' +
+    '<div class="card"><div class="slot-head"><h2 style="margin:0">من سيصله التذكير الآن</h2>' +
+      '<button onclick="previewMail(this)">عرض القائمة والرسالة</button></div>' +
+      '<p class="muted" style="margin-bottom:0">' + lastMailLine(MAILSET.last_reminder) + '</p>' +
+      '<div id="mailPreview"></div></div>';
+}
+function lastMailLine(r) {
+  if (!r) return 'لم يُرسل تذكير بعد.';
+  return 'آخر إرسال: ' + fmtDate(r.at) + (r.mode === 'manual' ? ' (يدويًا)' : ' (تلقائيًا)') + ' — وصل إلى ' + r.sent +
+    ((r.failed || []).length ? '، وتعذّر ' + r.failed.length : '') +
+    ((r.no_email || []).length ? '، وبلا بريد ' + r.no_email.length : '') +
+    ((r.over_quota || []).length ? '، ولم يُرسل لـ ' + r.over_quota.length + ' لانتهاء حد اليوم' : '') + '.';
+}
+async function saveMail(btn) {
+  const reply = norm($('m_reply').value);
+  if (reply && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(reply)) { toast('بريد الرد غير صحيح'); return; }
+  btn.disabled = true;
+  const vals = {
+    reminder_enabled: $('m_on').checked, reminder_weekday: Number($('m_day').value),
+    reminder_sender_name: norm($('m_name').value), reminder_reply_to: reply,
+    reminder_subject: norm($('m_subj').value) || 'تذكير بملفات المقررات',
+    reminder_intro: $('m_intro').value.trim(), reminder_signature: $('m_sign').value.trim(), portal_url: norm($('m_url').value)
+  };
+  try {
+    await q(sb.from('settings').upsert(Object.keys(vals).map(k => ({ key: k, value: vals[k] }))));
+    toast(vals.reminder_enabled ? 'حُفظت الإعدادات، والتذكير يعمل كل ' + DAYS[vals.reminder_weekday] : 'حُفظت الإعدادات، والتذكير متوقف', 5000);
+    loadMail();
+  } catch (e) { toast(errMsg(e), 5000); btn.disabled = false; }
+}
+let MAILPREV = null;
+async function previewMail(btn) {
+  btn.disabled = true; $('mailPreview').innerHTML = '<p><span class="spinner"></span> جارٍ التحميل...</p>';
+  try {
+    const r = await scriptCall({ action: 'admin_reminder_preview', token: SESSION.access_token });
+    if (!r.ok) throw new Error(r.error);
+    MAILPREV = r;
+    const withMail = r.targets.filter(t => t.email), noMail = r.targets.filter(t => !t.email);
+    $('mailPreview').innerHTML =
+      '<div class="notice info" style="margin-top:12px"><b>سيصل التذكير إلى ' + withMail.length + '.</b>' +
+        (noMail.length ? ' وليس لهؤلاء بريد فلا يصلهم: ' + noMail.map(t => esc(t.name)).join('، ') + '.' : '') +
+        ' <span class="muted">(الرسائل المتاحة اليوم: ' + r.quota + ')</span></div>' +
+      '<div class="row" style="margin-bottom:10px"><div class="auto"><button onclick="testMail(this)">إرسال رسالة تجربة إلى بريدي</button></div>' +
+        (withMail.length ? '<div class="auto"><button class="btn-primary" onclick="sendMailNow(this)">إرسال التذكير الآن (' + withMail.length + ')</button></div>' : '') + '</div>' +
+      '<h3>نموذج الرسالة</h3><div class="muted">العنوان: ' + esc(r.sample.subject) + '</div>' +
+      '<div style="border:1px solid var(--line); border-radius:9px; padding:12px; margin:8px 0 14px; background:#fff">' + r.sample.html + '</div>' +
+      (r.targets.length ? '<details><summary>القائمة كاملة (' + r.targets.length + ')</summary><div class="table-wrap"><table><thead><tr><th>الاسم</th><th>البريد</th><th>المرفوع</th></tr></thead><tbody>' +
+        r.targets.map(t => '<tr><td>' + esc(t.name) + '</td><td dir="ltr" style="text-align:right">' + (t.email ? esc(t.email) : '<span class="badge b-miss">لا يوجد</span>') +
+          '</td><td>' + t.done + ' / ' + t.total + '</td></tr>').join('') + '</tbody></table></div></details>'
+        : '<p class="notice good">أكمل الجميع ملفاتهم، فلا أحد يحتاج تذكيرًا.</p>');
+  } catch (e) { $('mailPreview').innerHTML = '<p class="err">' + esc(e.message || 'تعذّر التحميل') + '</p>'; }
+  finally { btn.disabled = false; }
+}
+async function testMail(btn) {
+  btn.disabled = true;
+  try {
+    const r = await scriptCall({ action: 'admin_reminder_test', token: SESSION.access_token });
+    if (!r.ok) throw new Error(r.error);
+    toast('أُرسلت رسالة التجربة إلى ' + r.to, 6000);
+  } catch (e) { toast(e.message || 'تعذّر الإرسال', 6000); }
+  finally { btn.disabled = false; }
+}
+async function sendMailNow(btn) {
+  const n = MAILPREV ? MAILPREV.targets.filter(t => t.email).length : 0;
+  if (!confirm('سيُرسل التذكير الآن إلى ' + n + ' من الدكاترة. هل تريد المتابعة؟')) return;
+  btn.disabled = true; btn.textContent = 'جارٍ الإرسال...';
+  try {
+    const r = await scriptCall({ action: 'admin_reminder_send', token: SESSION.access_token });
+    if (!r.ok) throw new Error(r.error);
+    modal('<h2>تم الإرسال</h2><p>' + esc(lastMailLine(r)) + '</p>' +
+      ((r.failed || []).length ? '<p class="err">تعذّر الإرسال إلى: ' + r.failed.map(esc).join('، ') + '</p>' : '') +
+      '<div style="margin-top:14px"><button class="btn-primary" onclick="closeModal(); loadMail()">حسنًا</button></div>');
+  } catch (e) { toast(e.message || 'تعذّر الإرسال', 6000); btn.disabled = false; btn.textContent = 'إرسال التذكير الآن'; }
 }
 
 // =====================================================

@@ -6,7 +6,7 @@
 <title>منصة ملفات المقررات</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 
@@ -199,6 +199,7 @@ async function refresh(manual) {
 
 // ---------- العرض ----------
 function slotDone(s) { return s.files && s.files.length > 0; }
+function slotOnMe(s) { return s.required && (!s.shared || s.can_upload !== false); }
 
 function render() {
   const d = DATA;
@@ -214,7 +215,7 @@ function render() {
   d.courses.forEach(c => {
     const miss = [];
     c.slots.forEach(s => {
-      if (!s.required) return;
+      if (!slotOnMe(s)) return;
       total++;
       if (slotDone(s)) done++; else miss.push(s.title);
     });
@@ -246,14 +247,17 @@ function render() {
   // المقررات
   const accept = (st.allowed_extensions || []).map(e => '.' + e).join(',');
   $('courses').innerHTML = d.courses.map(c => {
-    const req = c.slots.filter(s => s.required);
+    const req = c.slots.filter(slotOnMe);
     const cdone = req.filter(slotDone).length;
     const cp = req.length ? Math.round(cdone * 100 / req.length) : 0;
     return '<section class="card">' +
       '<div class="slot-head"><h2 style="margin:0">' + esc(c.name) + (c.code ? ' <span class="muted">(' + esc(c.code) + ')</span>' : '') + '</h2>' +
       '<span class="badge ' + (cdone === req.length ? 'b-ok' : 'b-part') + '">' + cdone + ' من ' + req.length + '</span></div>' +
+      (c.is_coordinator ? '<div><span class="badge b-info">أنت منسق هذا المقرر</span></div>'
+        : c.coordinator_name ? '<div class="muted">منسق المقرر: ' + esc(c.coordinator_name) + '</div>' : '') +
       '<div class="progress" style="margin:10px 0 6px"><div style="width:' + cp + '%"></div></div>' +
       c.slots.map(s => renderSlot(s, accept)).join('') +
+      (c.is_coordinator ? renderTeam(c) : '') +
       '</section>';
   }).join('');
 }
@@ -261,9 +265,11 @@ function render() {
 function renderSlot(s, accept) {
   const has = slotDone(s);
   const badge = has ? '<span class="badge b-ok">مرفوع ✓</span>'
+    : (s.shared && s.can_upload === false) ? '<span class="badge b-opt">لم يُرفع بعد</span>'
     : s.required ? '<span class="badge b-miss">ناقص</span>'
     : '<span class="badge b-opt">اختياري</span>';
-  const shared = s.shared ? ' <span class="badge b-info">مشترك بين أساتذة المقرر</span>' : '';
+  const lockedShared = s.shared && s.can_upload === false;
+  const shared = s.shared ? ' <span class="badge b-info">' + (lockedShared ? 'يرفعه منسق المقرر' : 'مشترك بين أساتذة المقرر') + '</span>' : '';
   const files = (s.files || []).map(f =>
     '<div class="file">' +
       '<span class="name">📄 ' + esc(f.file_name) + '</span>' +
@@ -280,13 +286,35 @@ function renderSlot(s, accept) {
       (s.description ? '<div class="slot-desc">' + esc(s.description) + '</div>' : '') + '</div>' +
       '<div>' + badge + shared + '</div></div>' +
     files +
+    (lockedShared ? '' :
     '<div style="margin-top:8px">' +
       '<button class="btn-sm ' + (has || !s.required ? '' : 'btn-primary') + '" ' + (isBusy ? 'disabled' : '') +
         ' onclick="pickFile(\'' + s.id + '\')">' + (has ? 'إضافة ملف آخر' : 'رفع ملف') + '</button>' +
-    '</div>' +
+    '</div>') +
     '<div class="uploading" id="up-' + s.id + '"></div>' +
     '<input type="file" class="hidden" id="in-' + s.id + '" accept="' + esc(accept) + '">' +
   '</div>';
+}
+
+// ملفات أساتذة المقرر: يراها المنسق ليصنع منها الملف الموحد (عرض وتنزيل فقط)
+function renderTeam(c) {
+  const team = c.team || [];
+  if (!team.length) return '';
+  return '<details class="team" open><summary><b>ملفات أساتذة المقرر (' + team.length + ')</b> ' +
+    '<span class="muted">اطّلع عليها واختر منها ما تضعه في الملف الموحد.</span></summary>' +
+    team.map(t => {
+      const done = t.req_count && t.done_count >= t.req_count;
+      return '<div class="team-member"><div class="slot-head"><div><b>' + esc(t.name) + '</b>' +
+        (t.section ? ' <span class="muted">(' + esc(t.section) + ')</span>' : '') + '</div>' +
+        '<span class="badge ' + (done ? 'b-ok' : t.done_count ? 'b-part' : 'b-miss') + '">' + t.done_count + ' من ' + t.req_count + '</span></div>' +
+        (t.files.length ? t.files.map(f =>
+          '<div class="file"><span class="name"><b>' + esc(f.slot_title) + ':</b> ' + esc(f.file_name) + '</span>' +
+          '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' +
+          '<button class="btn-sm" onclick="viewFile(\'' + f.id + '\')">عرض</button>' +
+          '<button class="btn-sm" onclick="downloadFile(\'' + f.id + '\', this)">تنزيل</button></div>').join('')
+        : '<div class="muted" style="margin-top:6px">لم يرفع شيئًا بعد.</div>') +
+      '</div>';
+    }).join('') + '</details>';
 }
 
 // ---------- الرفع ----------
@@ -368,7 +396,10 @@ async function uploadFile(slotId, file, replaceId) {
 
 // ---------- العرض والتنزيل والحذف ----------
 function findFile(id) {
-  for (const c of DATA.courses) for (const s of c.slots) for (const f of (s.files || [])) if (f.id === id) return f;
+  for (const c of DATA.courses) {
+    for (const s of c.slots) for (const f of (s.files || [])) if (f.id === id) return f;
+    for (const t of (c.team || [])) for (const f of (t.files || [])) if (f.id === id) return f;
+  }
   return null;
 }
 

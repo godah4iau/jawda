@@ -112,22 +112,14 @@ async function rpc(name, args) {
   return r.json();
 }
 
-// طلب إلى سكربت الرفع، مع شريط تقدم اختياري
-function scriptCall(payload, onProgress) {
-  return new Promise((resolve, reject) => {
-    const x = new XMLHttpRequest();
-    x.open('POST', C.SCRIPT_URL);
-    x.setRequestHeader('Content-Type', 'text/plain;charset=utf-8');
-    x.timeout = 5 * 60 * 1000;
-    if (onProgress) x.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-    x.onload = () => {
-      try { resolve(JSON.parse(x.responseText)); }
-      catch (e) { reject(new UserError('وصل رد غير مفهوم من المنصة، فأعد المحاولة.')); }
-    };
-    x.onerror = () => reject(new UserError(NET_ERR));
-    x.ontimeout = () => reject(new UserError('استغرق الاتصال وقتًا طويلًا، فأعد المحاولة.'));
-    x.send(JSON.stringify(payload));
-  });
+// طلب إلى سكربت الرفع (طلب بسيط بلا ترويسات، حتى يقبله خادم جوجل)
+async function scriptCall(payload) {
+  let r;
+  try {
+    r = await fetch(C.SCRIPT_URL, { method: 'POST', body: JSON.stringify(payload) });
+  } catch (e) { throw new UserError(NET_ERR); }
+  try { return await r.json(); }
+  catch (e) { throw new UserError('وصل رد غير مفهوم من المنصة، فأعد المحاولة.'); }
 }
 
 async function withRetry(fn, tries) {
@@ -338,15 +330,15 @@ async function uploadFile(slotId, file, replaceId) {
     }));
     if (!start.ok) throw new UserError(start.error);
 
-    const chunk = start.chunk_size || 4 * MB;
+    // قطع أصغر للملفات الصغيرة حتى يتحرك شريط التقدم (مضاعفات 256 ك.ب)
+    const chunk = file.size > 20 * MB ? (start.chunk_size || 4 * MB) : MB;
     let offset = 0;
     while (offset < file.size) {
       const part = file.slice(offset, offset + chunk);
       const data = await blobToBase64(part);
       const base = offset;
       const res = await withRetry(() => scriptCall(
-        { action: 'chunk', code: CODE, upload_id: start.upload_id, offset: base, data: data },
-        p => bar((base + part.size * p * 0.95) / file.size)
+        { action: 'chunk', code: CODE, upload_id: start.upload_id, offset: base, data: data }
       ));
       if (!res.ok) throw new UserError(res.error);
       offset += part.size;

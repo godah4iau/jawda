@@ -87,9 +87,24 @@
         body.innerHTML = '<img class="viewer-page" src="' + url + '" alt="">';
         return;
       }
+      var note = r.converted ? '<div class="viewer-note">هذه معاينة للملف بعد تحويله إلى PDF، وقد يختلف شكلها قليلًا عن الأصل.</div>' : '';
+
+      // إن كان في المتصفح قارئ PDF فهو أدق في عرض الخط العربي
+      if (navigator.pdfViewerEnabled) {
+        var purl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        body.classList.add('viewer-native');
+        body.innerHTML = note + '<iframe class="viewer-frame" src="' + purl + '" title="عرض الملف"></iframe>';
+        return;
+      }
+
+      // وإلا (بعض جوالات أندرويد) نرسم الصفحات بأنفسنا
       await loadPdfJs();
-      var pdf = await window.pdfjsLib.getDocument({ data: bytes }).promise;
-      body.innerHTML = (r.converted ? '<div class="viewer-note">هذه معاينة للملف بعد تحويله إلى PDF، وقد يختلف شكلها قليلًا عن الأصل.</div>' : '');
+      var pdf = await window.pdfjsLib.getDocument({
+        data: bytes,
+        cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/', cMapPacked: true,
+        standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/'
+      }).promise;
+      body.innerHTML = note;
       var width = Math.min(body.clientWidth - 24, 1000);
       var ratio = window.devicePixelRatio || 1;
       for (var i = 1; i <= pdf.numPages; i++) {

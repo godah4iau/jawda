@@ -559,10 +559,65 @@ async function loadFiles() {
   FILES = await q(sb.from('uploads')
     .select('id,file_name,file_size,uploaded_at,uploaded_by,storage_url,doctors(name,section),courses(name,code),slots(title,sort)')
     .order('uploaded_at', { ascending: false }));
-  $('tab-files').innerHTML = '<div class="card"><div class="slot-head"><h2 style="margin:0">الملفات المرفوعة (' + FILES.length + ')</h2></div>' +
+  const st = await q(sb.from('settings').select('key,value').in('key', ['last_sync', 'last_backup']));
+  const last = {}; (st || []).forEach(r => last[r.key] = r.value);
+  $('tab-files').innerHTML =
+    '<div class="card"><h2>المزامنة والنسخ الاحتياطي</h2>' +
+    '<p class="muted" style="margin-top:0">المزامنة تقارن سجلات المنصة بما في درايف وتصحّح السجلات، ولا تحذف ملفًا من درايف ولا تنقله. وتعمل وحدها كل ليلة، والنسخة الاحتياطية كل جمعة.</p>' +
+    '<div class="row-actions" style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button class="btn-primary" onclick="runSync(this)">مزامنة مع درايف الآن</button>' +
+      '<button onclick="runBackup(this)">نسخة احتياطية الآن</button></div>' +
+    '<p class="muted" style="margin-bottom:0">' + syncLine(last.last_sync) + '<br>' + backupLine(last.last_backup) + '</p></div>' +
+    '<div class="card"><div class="slot-head"><h2 style="margin:0">الملفات المرفوعة (' + FILES.length + ')</h2></div>' +
     '<div style="margin:10px 0"><input type="text" id="fq" placeholder="بحث باسم الدكتور أو المقرر أو الملف..." oninput="drawFiles()"></div>' +
     '<div id="filesList"></div></div>';
+  window.LAST_SYNC = last.last_sync;
   drawFiles();
+}
+function syncLine(r) {
+  if (!r) return 'آخر مزامنة: لم تجرِ بعد.';
+  return 'آخر مزامنة: ' + fmtDate(r.at) + ' — ' + (r.ok ? (r.summary || '').split('\n')[0] : esc(r.error)) +
+    ' <a href="#" onclick="showSyncResult(window.LAST_SYNC);return false">التفاصيل</a>';
+}
+function backupLine(r) {
+  if (!r) return 'آخر نسخة احتياطية: لم تُعمل بعد.';
+  return 'آخر نسخة احتياطية: ' + fmtDate(r.at) + (r.url ? ' — <a href="' + esc(r.url) + '" target="_blank" rel="noopener">فتحها في درايف</a>' : '');
+}
+async function runSync(btn) {
+  btn.disabled = true; btn.textContent = 'جارٍ المزامنة...';
+  try {
+    const r = await scriptCall({ action: 'admin_sync', token: SESSION.access_token });
+    if (r.ok === false && !r.at) throw new Error(r.error);
+    showSyncResult(r);
+    loadFiles();
+  } catch (e) { toast(e.message || 'تعذّرت المزامنة', 6000); }
+  finally { btn.disabled = false; btn.textContent = 'مزامنة مع درايف الآن'; }
+}
+function showSyncResult(r) {
+  if (!r) return;
+  if (!r.ok) { modal('<h2>المزامنة</h2><p>' + esc(r.error) + '</p><div style="margin-top:14px"><button class="btn-primary" onclick="closeModal()">حسنًا</button></div>'); return; }
+  const item = x => '<li>' + esc(x.doctor) + ' — ' + esc(x.course) + ' — <b>' + esc(x.slot) + '</b>: ' + esc(x.file) +
+    (x.old ? ' <span class="muted">(كان: ' + esc(x.old) + ')</span>' : '') +
+    (x.from ? ' <span class="muted">(من خانة: ' + esc(x.from) + ')</span>' : '') +
+    (x.reason ? ' <span class="muted">— ' + esc(x.reason) + '</span>' : '') + '</li>';
+  const part = (title, list) => list && list.length ? '<h3 style="margin:14px 0 6px">' + title + '</h3><ul style="margin:0;padding-right:20px">' + list.map(item).join('') + '</ul>' : '';
+  modal('<h2>نتيجة المزامنة</h2><p style="white-space:pre-line">' + esc(r.summary) + '</p>' +
+    part('صارت ناقصة (لم يعد ملفها في درايف)', r.removed) +
+    part('سُجّلت من درايف', r.added) +
+    part('تغيّر اسمها', r.renamed) +
+    part('نُقلت إلى خانة أخرى', r.moved) +
+    part('لم تُسجَّل', r.skipped) +
+    '<p class="muted">' + fmtDate(r.at) + '</p><div style="margin-top:14px"><button class="btn-primary" onclick="closeModal()">حسنًا</button></div>', true);
+}
+async function runBackup(btn) {
+  btn.disabled = true; btn.textContent = 'جارٍ عمل النسخة...';
+  try {
+    const r = await scriptCall({ action: 'admin_backup', token: SESSION.access_token });
+    if (!r.ok) throw new Error(r.error);
+    toast('تمت النسخة الاحتياطية وحُفظت في درايف', 5000);
+    loadFiles();
+  } catch (e) { toast(e.message || 'تعذّرت النسخة الاحتياطية', 6000); }
+  finally { btn.disabled = false; btn.textContent = 'نسخة احتياطية الآن'; }
 }
 function drawFiles() {
   const t = norm($('fq').value).toLowerCase();

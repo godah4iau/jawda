@@ -6,7 +6,7 @@
 <title>منصة ملفات المقررات</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 
@@ -46,6 +46,7 @@
   <div id="summary"></div>
   <div id="announcements"></div>
   <div id="courses"></div>
+  <div id="boardWrap"></div>
 </main>
 
 <script src="config.js?v=2"></script>
@@ -260,6 +261,41 @@ function render() {
       (c.is_coordinator ? renderTeam(c) : '') +
       '</section>';
   }).join('');
+
+  // لوحة حالة التسليم (تُحمَّل عند فتحها)
+  if (st.show_public_board === false) { $('boardWrap').innerHTML = ''; return; }
+  $('boardWrap').innerHTML = '<details class="card board" id="boardBox"><summary><b>حالة التسليم لدى الزملاء</b> ' +
+    '<span class="muted">اضغط للعرض</span></summary><div id="board" style="margin-top:10px"><span class="spinner"></span></div></details>';
+  $('boardBox').addEventListener('toggle', loadBoard);
+  if (BOARD_OPEN) $('boardBox').open = true;
+}
+
+let BOARD_OPEN = false;
+async function loadBoard() {
+  const box = $('boardBox');
+  if (!box) return;
+  BOARD_OPEN = box.open;
+  if (!box.open) return;
+  try {
+    const r = await rpc('public_board', { p_code: CODE });
+    if (!r || r.hidden) { $('board').innerHTML = '<p class="muted">اللوحة غير متاحة الآن.</p>'; return; }
+    const rows = r.rows || [];
+    const lab = { complete: 'سلّم كاملًا', partial: 'سلّم ناقصًا', none: 'لم يسلّم' };
+    const cls = { complete: 'b-ok', partial: 'b-part', none: 'b-miss' };
+    const count = k => rows.filter(x => x.status === k).length;
+    const secs = [...new Set(rows.map(x => x.section || ''))];
+    $('board').innerHTML =
+      '<div class="board-sum">' + ['complete', 'partial', 'none'].map(k =>
+        '<span class="badge ' + cls[k] + '">' + lab[k] + ': ' + count(k) + '</span>').join(' ') + '</div>' +
+      secs.map(sec => (sec ? '<h3 style="margin-top:14px">' + esc(sec) + '</h3>' : '') +
+        '<div class="board-grid">' + rows.filter(x => (x.section || '') === sec).map(x =>
+          '<div class="board-item ' + x.status + '"><span>' + esc(x.name) + '</span>' +
+          '<span class="badge ' + cls[x.status] + '">' + lab[x.status] +
+          (x.status === 'partial' && x.total ? ' ' + Math.round(x.done * 100 / x.total) + '%' : '') + '</span></div>'
+        ).join('') + '</div>').join('');
+  } catch (e) {
+    $('board').innerHTML = '<p class="err">' + esc(e.message || NET_ERR) + '</p>';
+  }
 }
 
 function renderSlot(s, accept) {

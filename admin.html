@@ -7,7 +7,7 @@
 <title>لوحة الإدارة — منصة ملفات المقررات</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -45,6 +45,7 @@
     <button data-tab="courses">المقررات</button>
     <button data-tab="templates">القائمة الافتراضية للملفات</button>
     <button data-tab="files">الملفات المرفوعة</button>
+    <button data-tab="news">الإعلانات ولوحة الحالة</button>
     <button data-tab="import">إدخال جماعي</button>
   </nav>
   <div id="tab-track"></div>
@@ -52,6 +53,7 @@
   <div id="tab-courses" class="hidden"></div>
   <div id="tab-templates" class="hidden"></div>
   <div id="tab-files" class="hidden"></div>
+  <div id="tab-news" class="hidden"></div>
   <div id="tab-import" class="hidden"></div>
 </main>
 
@@ -164,10 +166,10 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => openTab
 function openTab(name) {
   TAB = name;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-  ['track', 'doctors', 'courses', 'templates', 'files', 'import'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
+  ['track', 'doctors', 'courses', 'templates', 'files', 'news', 'import'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
   const el = $('tab-' + name);
   el.innerHTML = '<div class="card"><span class="spinner"></span> جارٍ التحميل...</div>';
-  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, import: loadImport }[name];
+  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, news: loadNews, import: loadImport }[name];
   fn().catch(e => { el.innerHTML = '<div class="card err">' + esc(errMsg(e)) + '</div>'; });
 }
 
@@ -614,6 +616,69 @@ async function adminDelete(id, btn) {
     if (!r.ok) throw new Error(r.error);
     toast('تم الحذف'); loadFiles();
   } catch (e) { btn.disabled = false; toast(e.message || 'تعذّر الحذف', 5000); }
+}
+
+// =====================================================
+// الإعلانات ولوحة الحالة
+// =====================================================
+let NEWS = [];
+async function loadNews() {
+  const [rows, st] = await Promise.all([
+    q(sb.from('announcements').select('*').order('created_at', { ascending: false })),
+    q(sb.from('settings').select('key,value').eq('key', 'show_public_board'))
+  ]);
+  NEWS = rows;
+  const boardOn = !st.length || st[0].value !== false;
+  $('tab-news').innerHTML =
+    '<div class="card"><h2>لوحة حالة التسليم</h2>' +
+      '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="boardOn" ' + (boardOn ? 'checked' : '') +
+      ' onchange="saveBoardSetting(this)"> إظهار لوحة الحالة للدكاترة</label>' +
+      '<p class="muted" style="margin:6px 0 0">تظهر أسفل صفحة كل دكتور: أسماء الزملاء وحالتهم (سلّم كاملًا، سلّم ناقصًا، لم يسلّم) دون أسماء الملفات.</p></div>' +
+    '<div class="card"><h2>إعلان جديد</h2>' +
+      '<label>العنوان</label><input type="text" id="nt">' +
+      '<label style="margin-top:8px">النص (اختياري)</label><textarea id="nb" rows="4"></textarea>' +
+      '<div style="margin-top:10px"><button class="btn-primary" onclick="addNews()">نشر الإعلان</button></div>' +
+      '<p class="muted" style="margin:6px 0 0">يظهر الإعلان أعلى صفحة كل دكتور، والأحدث أولًا.</p></div>' +
+    '<div class="card"><h2>الإعلانات (' + rows.length + ')</h2>' +
+      (rows.length ? rows.map(a =>
+        '<div class="file" style="align-items:flex-start"><div class="name"><b>' + esc(a.title) + '</b>' +
+          (a.body ? '<div style="white-space:pre-line">' + esc(a.body) + '</div>' : '') +
+          '<div class="muted">' + fmtDate(a.created_at) + '</div></div>' +
+          (a.active ? '<span class="badge b-ok">ظاهر</span>' : '<span class="badge b-opt">مخفي</span>') +
+          '<button class="btn-sm" onclick="editNews(\'' + a.id + '\')">تعديل</button>' +
+          '<button class="btn-sm" onclick="toggleActive(\'announcements\', \'' + a.id + '\', ' + !a.active + ')">' + (a.active ? 'إخفاء' : 'إظهار') + '</button>' +
+          '<button class="btn-sm btn-danger" onclick="delRow(\'announcements\', \'' + a.id + '\', \'هذا الإعلان\')">حذف</button></div>'
+      ).join('') : '<p class="muted">لا توجد إعلانات.</p>') + '</div>';
+}
+async function saveBoardSetting(cb) {
+  try {
+    await q(sb.from('settings').upsert({ key: 'show_public_board', value: cb.checked, description: 'إظهار لوحة حالة التسليم للدكاترة' }));
+    toast(cb.checked ? 'ستظهر لوحة الحالة للدكاترة' : 'أُخفيت لوحة الحالة');
+  } catch (e) { cb.checked = !cb.checked; toast(errMsg(e), 5000); }
+}
+async function addNews() {
+  const title = norm($('nt').value);
+  if (!title) { toast('اكتب عنوان الإعلان'); return; }
+  try {
+    await q(sb.from('announcements').insert({ title, body: $('nb').value.trim() || null }));
+    toast('نُشر الإعلان'); loadNews();
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+function editNews(id) {
+  const a = NEWS.find(x => x.id === id);
+  modal('<h2>تعديل الإعلان</h2>' +
+    '<label>العنوان</label><input type="text" id="en_t" value="' + esc(a.title) + '">' +
+    '<label style="margin-top:8px">النص</label><textarea id="en_b" rows="5">' + esc(a.body || '') + '</textarea>' +
+    '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="saveNews(\'' + id + '\')">حفظ</button></div>' +
+    '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>');
+}
+async function saveNews(id) {
+  const title = norm($('en_t').value);
+  if (!title) { toast('اكتب عنوان الإعلان'); return; }
+  try {
+    await q(sb.from('announcements').update({ title, body: $('en_b').value.trim() || null }).eq('id', id));
+    closeModal(); toast('تم الحفظ'); loadNews();
+  } catch (e) { toast(errMsg(e), 5000); }
 }
 
 // =====================================================

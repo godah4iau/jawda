@@ -58,6 +58,7 @@
 <div id="modalRoot"></div>
 
 <script src="config.js"></script>
+<script src="viewer.js"></script>
 <script>
 'use strict';
 const C = window.APP_CONFIG;
@@ -568,7 +569,8 @@ function drawFiles() {
       tree[dn][cn].sort((a, b) => ((a.slots && a.slots.sort) || 0) - ((b.slots && b.slots.sort) || 0)).map(f =>
         '<div class="file"><span class="name"><b>' + esc(f.slots && f.slots.title) + ':</b> ' + esc(f.file_name) + '</span>' +
         '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' +
-        '<button class="btn-sm" onclick="adminOpen(\'' + f.id + '\')">فتح</button>' +
+        '<button class="btn-sm" onclick="adminView(\'' + f.id + '\')">عرض</button>' +
+        '<button class="btn-sm" onclick="adminDownload(\'' + f.id + '\', this)">تنزيل</button>' +
         (f.storage_url ? '<a class="btn btn-sm" href="' + esc(f.storage_url) + '" target="_blank" rel="noopener">في درايف</a>' : '') +
         '<button class="btn-sm btn-danger" onclick="adminDelete(\'' + f.id + '\', this)">حذف</button></div>').join('') +
       '</div>').join('') + '</details>').join('');
@@ -577,18 +579,23 @@ async function scriptCall(payload) {
   const r = await fetch(C.SCRIPT_URL, { method: 'POST', body: JSON.stringify(payload) });
   return r.json();
 }
-async function adminOpen(id) {
-  const w = window.open('', '_blank');
-  if (w) w.document.write('<p dir="rtl" style="font-family:Tahoma;text-align:center;margin-top:60px">جارٍ فتح الملف...</p>');
+function adminView(id) {
+  const f = FILES.find(x => x.id === id);
+  FileViewer.open({
+    name: f ? f.file_name : '',
+    getView: () => scriptCall({ action: 'admin_view', token: SESSION.access_token, upload_id: id }),
+    download: () => adminDownload(id)
+  });
+}
+async function adminDownload(id, btn) {
+  if (btn) btn.disabled = true;
+  toast('جارٍ تجهيز التنزيل...');
   try {
     const r = await scriptCall({ action: 'admin_open', token: SESSION.access_token, upload_id: id });
     if (!r.ok) throw new Error(r.error);
-    const bin = atob(r.data); const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const url = URL.createObjectURL(new Blob([bytes], { type: r.mime_type }));
-    if (w && /pdf|image/.test(r.mime_type || '')) w.location.href = url;
-    else { if (w) w.close(); const a = document.createElement('a'); a.href = url; a.download = r.file_name; document.body.appendChild(a); a.click(); a.remove(); }
-  } catch (e) { if (w) w.close(); toast(e.message || 'تعذّر فتح الملف', 5000); }
+    FileViewer.saveFile(r.data, r.file_name, r.mime_type);
+  } catch (e) { toast(e.message || 'تعذّر التنزيل', 5000); }
+  finally { if (btn) btn.disabled = false; }
 }
 async function adminDelete(id, btn) {
   if (!confirm('هل تريد حذف هذا الملف؟ يُنقل إلى سلة المحذوفات في درايف.')) return;

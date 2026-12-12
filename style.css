@@ -163,3 +163,13 @@ tr:hover td { background: #fafcfd; }
 .team { margin-top: 14px; border-top: 2px solid var(--brand-2); padding-top: 10px; }
 .team summary { cursor: pointer; }
 .team-member { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 10px; background: #fbfcfd; }
+
+/* لوحة حالة التسليم */
+.board summary { cursor: pointer; }
+.board-sum { display: flex; gap: 6px; flex-wrap: wrap; }
+.board-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-top: 8px; }
+.board-item { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 10px;
+  border: 1px solid var(--line); border-right: 4px solid var(--line); border-radius: 9px; background: #fff; font-size: 15px; }
+.board-item.complete { border-right-color: var(--ok); }
+.board-item.partial { border-right-color: var(--warn); }
+.board-item.none { border-right-color: var(--bad); }

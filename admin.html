@@ -24,8 +24,8 @@
   <div class="card" style="max-width:420px; margin:60px auto">
     <h2>دخول المشرف</h2>
     <form onsubmit="event.preventDefault(); signIn();">
-      <label>البريد</label>
-      <input type="email" id="email" dir="ltr" autocomplete="username">
+      <label>البريد أو اسم المستخدم</label>
+      <input type="text" id="email" dir="ltr" autocomplete="username" autocapitalize="off" spellcheck="false">
       <label style="margin-top:10px">كلمة المرور</label>
       <input type="password" id="password" dir="ltr" autocomplete="current-password">
       <button class="btn-primary" style="width:100%; margin-top:14px; padding:10px" id="loginBtn">دخول</button>
@@ -141,26 +141,39 @@ async function signIn() {
   $('loginErr').textContent = '';
   $('loginBtn').disabled = true;
   try {
-    const r = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+    let login = $('email').value.trim();
+    if (login && login.indexOf('@') === -1) login += LOGIN_DOMAIN;   // اسم مستخدم بلا بريد (مثل حساب الاطّلاع)
+    const r = await sb.auth.signInWithPassword({ email: login, password: $('password').value });
     if (r.error) throw r.error;
     await afterLogin(r.data.session);
   } catch (e) {
-    $('loginErr').textContent = /Invalid login/i.test(e.message || '') ? 'البريد أو كلمة المرور غير صحيحة.' : errMsg(e);
+    $('loginErr').textContent = /Invalid login/i.test(e.message || '') ? 'البريد أو اسم المستخدم أو كلمة المرور غير صحيحة.' : errMsg(e);
   } finally {
     $('loginBtn').disabled = false;
   }
 }
 
+// حسابات الاطّلاع تُنشأ في Supabase ببريد شكلي ينتهي بهذا، ويدخل صاحبها باسم المستخدم وحده
+const LOGIN_DOMAIN = '@example.com';
+const VIEWER_TABS = ['track', 'files'];
+let ROLE = null;
+const isViewer = () => ROLE === 'viewer';
+
 async function afterLogin(session) {
   SESSION = session;
-  const isAdmin = await q(sb.rpc('is_admin'));
-  if (!isAdmin) {
+  ROLE = await q(sb.rpc('my_role'));
+  if (!ROLE) {
     await sb.auth.signOut();
     show('loginView');
-    $('loginErr').textContent = 'هذا الحساب ليس له صلاحية الإدارة.';
+    $('loginErr').textContent = 'هذا الحساب ليس له صلاحية الدخول إلى اللوحة.';
     return;
   }
-  $('who').textContent = session.user.email;
+  const mail = session.user.email || '';
+  $('who').textContent = (mail.endsWith(LOGIN_DOMAIN) ? mail.slice(0, -LOGIN_DOMAIN.length) : mail) + (isViewer() ? ' (اطّلاع)' : '');
+  if (isViewer()) {
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('hidden', VIEWER_TABS.indexOf(b.dataset.tab) === -1));
+    if (VIEWER_TABS.indexOf(TAB) === -1) TAB = 'track';
+  }
   $('userbar').classList.remove('hidden');
   show('appView');
   openTab(TAB);
@@ -177,6 +190,7 @@ sb.auth.onAuthStateChange((evt, session) => { if (session) SESSION = session; })
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => openTab(b.dataset.tab));
 
 function openTab(name) {
+  if (isViewer() && VIEWER_TABS.indexOf(name) === -1) name = 'track';
   TAB = name;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   ['track', 'doctors', 'courses', 'templates', 'files', 'news', 'mail', 'import'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
@@ -576,15 +590,15 @@ async function loadFiles() {
   FILES = await q(sb.from('uploads')
     .select('id,file_name,file_size,uploaded_at,uploaded_by,storage_url,doctors(name,section),courses(name,code),slots(title,sort)')
     .order('uploaded_at', { ascending: false }));
-  const st = await q(sb.from('settings').select('key,value').in('key', ['last_sync', 'last_backup']));
+  const st = isViewer() ? [] : await q(sb.from('settings').select('key,value').in('key', ['last_sync', 'last_backup']));
   const last = {}; (st || []).forEach(r => last[r.key] = r.value);
-  $('tab-files').innerHTML =
+  $('tab-files').innerHTML = (isViewer() ? '' :
     '<div class="card"><h2>المزامنة والنسخ الاحتياطي</h2>' +
     '<p class="muted" style="margin-top:0">المزامنة تقارن سجلات المنصة بما في درايف وتصحّح السجلات، ولا تحذف ملفًا من درايف ولا تنقله. وتعمل وحدها كل ليلة، والنسخة الاحتياطية كل جمعة.</p>' +
     '<div class="row-actions" style="display:flex;gap:8px;flex-wrap:wrap">' +
       '<button class="btn-primary" onclick="runSync(this)">مزامنة مع درايف الآن</button>' +
       '<button onclick="runBackup(this)">نسخة احتياطية الآن</button></div>' +
-    '<p class="muted" style="margin-bottom:0">' + syncLine(last.last_sync) + '<br>' + backupLine(last.last_backup) + '</p></div>' +
+    '<p class="muted" style="margin-bottom:0">' + syncLine(last.last_sync) + '<br>' + backupLine(last.last_backup) + '</p></div>') +
     '<div class="card"><div class="slot-head"><h2 style="margin:0">الملفات المرفوعة (' + FILES.length + ')</h2></div>' +
     '<div style="margin:10px 0"><input type="text" id="fq" placeholder="بحث باسم الدكتور أو المقرر أو الملف..." oninput="drawFiles()"></div>' +
     '<div id="filesList"></div></div>';
@@ -654,8 +668,8 @@ function drawFiles() {
         '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' +
         '<button class="btn-sm" onclick="adminView(\'' + f.id + '\')">عرض</button>' +
         '<button class="btn-sm" onclick="adminDownload(\'' + f.id + '\', this)">تنزيل</button>' +
-        (f.storage_url ? '<a class="btn btn-sm" href="' + esc(f.storage_url) + '" target="_blank" rel="noopener">في درايف</a>' : '') +
-        '<button class="btn-sm btn-danger" onclick="adminDelete(\'' + f.id + '\', this)">حذف</button></div>').join('') +
+        (f.storage_url && !isViewer() ? '<a class="btn btn-sm" href="' + esc(f.storage_url) + '" target="_blank" rel="noopener">في درايف</a>' : '') +
+        (isViewer() ? '' : '<button class="btn-sm btn-danger" onclick="adminDelete(\'' + f.id + '\', this)">حذف</button>') + '</div>').join('') +
       '</div>').join('') + '</details>').join('');
 }
 async function scriptCall(payload) {

@@ -87,6 +87,17 @@ function fmtDate(iso) {
   try { return new Date(iso).toLocaleDateString('ar-SA', { year: 'numeric', month: 'short', day: 'numeric' }); }
   catch (e) { return ''; }
 }
+// آخر ظهور: «اليوم 10:30 ص»، «أمس»، «منذ 5 أيام»، أو التاريخ
+function fmtSeen(iso) {
+  if (!iso) return '<span class="badge b-opt">لم يدخل بعد</span>';
+  const d = new Date(iso), now = new Date();
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(now) - day(d)) / 86400000);
+  const time = d.toLocaleTimeString('ar-SA', { hour: 'numeric', minute: '2-digit' });
+  const txt = days <= 0 ? 'اليوم ' + time : days === 1 ? 'أمس ' + time : days <= 10 ? 'منذ ' + days + ' أيام' : fmtDate(iso);
+  return '<span title="' + esc(d.toLocaleString('ar-SA')) + '">' + txt + '</span>';
+}
+function seenText(iso) { return iso ? new Date(iso).toLocaleString('en-GB', { hour12: false }).replace(',', '') : 'لم يدخل'; }
 function toast(msg, ms) {
   const t = document.createElement('div');
   t.className = 'toast'; t.textContent = msg;
@@ -177,7 +188,7 @@ function openTab(name) {
 
 async function loadCache() {
   const [doctors, courses, links] = await Promise.all([
-    q(sb.from('doctors').select('id,name,email,section,active,code_created_at,notes').order('name')),
+    q(sb.from('doctors').select('id,name,email,section,active,code_created_at,notes,last_seen_at').order('name')),
     q(sb.from('courses').select('id,name,code,active,sort,notes,coordinator_id').order('sort').order('name')),
     q(sb.from('course_doctors').select('course_id,doctor_id'))
   ]);
@@ -194,7 +205,10 @@ function sections() {
 // =====================================================
 let TRACK = [];
 async function loadTrack() {
-  TRACK = await q(sb.rpc('admin_status'));
+  const [tr, seen] = await Promise.all([q(sb.rpc('admin_status')), q(sb.from('doctors').select('id,last_seen_at'))]);
+  TRACK = tr;
+  const seenMap = {}; seen.forEach(d => seenMap[d.id] = d.last_seen_at);
+  TRACK.forEach(r => r.last_seen = seenMap[r.doctor_id] || null);
   // تجميع لكل دكتور
   const byDoc = {};
   TRACK.forEach(r => {
@@ -244,7 +258,7 @@ function trackFiltered() {
 function drawTrack() {
   const rows = trackFiltered();
   if (!rows.length) { $('trackTable').innerHTML = '<p class="muted">لا توجد نتائج.</p>'; return; }
-  $('trackTable').innerHTML = '<table><thead><tr><th>الدكتور</th><th>القسم</th><th>المقرر</th><th>الإنجاز</th><th>الحالة</th><th>الناقص</th><th>آخر رفع</th></tr></thead><tbody>' +
+  $('trackTable').innerHTML = '<table><thead><tr><th>الدكتور</th><th>القسم</th><th>المقرر</th><th>الإنجاز</th><th>الحالة</th><th>الناقص</th><th>آخر رفع</th><th>آخر ظهور</th></tr></thead><tbody>' +
     rows.map(r => {
       const p = r.required_total ? Math.round(r.required_done * 100 / r.required_total) : 0;
       const miss = r.missing || [];
@@ -255,16 +269,16 @@ function drawTrack() {
         '<td>' + rowStatus(r)[1] + '</td>' +
         '<td>' + (miss.length ? '<details><summary>' + miss.length + ' ملف</summary><ul style="margin:4px 0; padding-right:18px">' +
             miss.map(m => '<li>' + esc(m) + '</li>').join('') + '</ul></details>' : '—') + '</td>' +
-        '<td>' + fmtDate(r.last_upload) + '</td></tr>';
+        '<td>' + fmtDate(r.last_upload) + '</td><td style="white-space:nowrap">' + fmtSeen(r.last_seen) + '</td></tr>';
     }).join('') + '</tbody></table>';
 }
 function exportTrack() {
   const rows = trackFiltered();
-  const head = ['الدكتور', 'القسم', 'البريد', 'المقرر', 'رمز المقرر', 'المطلوب', 'المرفوع', 'الحالة', 'الناقص', 'آخر رفع'];
+  const head = ['الدكتور', 'القسم', 'البريد', 'المقرر', 'رمز المقرر', 'المطلوب', 'المرفوع', 'الحالة', 'الناقص', 'آخر رفع', 'آخر ظهور'];
   const lines = [head].concat(rows.map(r => [r.doctor_name, r.section || '', r.email || '', r.course_name, r.course_code || '',
     r.required_total, r.required_done,
     { complete: 'كامل', partial: 'ناقص', none: 'لم يسلّم' }[rowStatus(r)[0]],
-    (r.missing || []).join('، '), r.last_upload ? new Date(r.last_upload).toISOString().slice(0, 10) : '']));
+    (r.missing || []).join('، '), r.last_upload ? new Date(r.last_upload).toISOString().slice(0, 10) : '', seenText(r.last_seen)]));
   const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -291,12 +305,13 @@ async function loadDoctors() {
     '<div class="card"><div class="slot-head"><h2 style="margin:0">الدكاترة (' + CACHE.doctors.length + ')</h2>' +
       (noCode ? '<button onclick="bulkCodes()">إنشاء رموز لمن ليس له رمز (' + noCode + ')</button>' : '') + '</div>' +
       '<div style="margin:10px 0"><input type="text" placeholder="بحث..." oninput="filterRows(this, \'docTable\')"></div>' +
-      '<div class="table-wrap"><table id="docTable"><thead><tr><th>الاسم</th><th>القسم</th><th>البريد</th><th>المقررات</th><th>رمز الدخول</th><th>الحالة</th><th></th></tr></thead><tbody>' +
+      '<div class="table-wrap"><table id="docTable"><thead><tr><th>الاسم</th><th>القسم</th><th>البريد</th><th>المقررات</th><th>رمز الدخول</th><th>آخر ظهور</th><th>الحالة</th><th></th></tr></thead><tbody>' +
       CACHE.doctors.map(d => {
         const cs = coursesOf(d.id);
         return '<tr><td>' + esc(d.name) + '</td><td>' + esc(d.section || '') + '</td><td dir="ltr" style="text-align:right">' + esc(d.email || '') + '</td>' +
           '<td>' + (cs.length ? cs.map(c => esc(c.name)).join('، ') : '<span class="muted">لا شيء</span>') + '</td>' +
           '<td>' + (d.code_created_at ? '<span class="badge b-ok">موجود</span> <span class="muted">' + fmtDate(d.code_created_at) + '</span>' : '<span class="badge b-miss">لا يوجد</span>') + '</td>' +
+          '<td style="white-space:nowrap">' + fmtSeen(d.last_seen_at) + '</td>' +
           '<td>' + (d.active ? '<span class="badge b-ok">نشط</span>' : '<span class="badge b-opt">موقوف</span>') + '</td>' +
           '<td style="white-space:nowrap">' +
             '<button class="btn-sm" onclick="newCode(\'' + d.id + '\')">رمز جديد</button> ' +

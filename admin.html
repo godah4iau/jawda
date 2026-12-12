@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>لوحة الإدارة — منصة ملفات المقررات</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <h1>لوحة الإدارة</h1>
+  <div class="row auto hidden" id="userbar" style="align-items:center; flex:0 0 auto">
+    <span class="who" id="who"></span>
+    <button class="btn-sm" onclick="signOut()">خروج</button>
+  </div>
+</header>
+
+<section id="loginView" class="wrap hidden">
+  <div class="card" style="max-width:420px; margin:60px auto">
+    <h2>دخول المشرف</h2>
+    <form onsubmit="event.preventDefault(); signIn();">
+      <label>البريد</label>
+      <input type="email" id="email" dir="ltr" autocomplete="username">
+      <label style="margin-top:10px">كلمة المرور</label>
+      <input type="password" id="password" dir="ltr" autocomplete="current-password">
+      <button class="btn-primary" style="width:100%; margin-top:14px; padding:10px" id="loginBtn">دخول</button>
+      <div class="err" id="loginErr"></div>
+    </form>
+  </div>
+</section>
+
+<section id="loadingView" class="wrap" style="text-align:center; padding-top:80px">
+  <span class="spinner"></span> <span class="muted">جارٍ التحميل...</span>
+</section>
+
+<main id="appView" class="wrap wide hidden">
+  <nav class="tabs" id="tabs">
+    <button data-tab="track" class="active">المتابعة</button>
+    <button data-tab="doctors">الدكاترة</button>
+    <button data-tab="courses">المقررات</button>
+    <button data-tab="templates">القائمة الافتراضية للملفات</button>
+    <button data-tab="files">الملفات المرفوعة</button>
+    <button data-tab="import">إدخال جماعي</button>
+  </nav>
+  <div id="tab-track"></div>
+  <div id="tab-doctors" class="hidden"></div>
+  <div id="tab-courses" class="hidden"></div>
+  <div id="tab-templates" class="hidden"></div>
+  <div id="tab-files" class="hidden"></div>
+  <div id="tab-import" class="hidden"></div>
+</main>
+
+<div id="modalRoot"></div>
+
+<script src="config.js"></script>
+<script>
+'use strict';
+const C = window.APP_CONFIG;
+const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+let SESSION = null;
+let TAB = 'track';
+let CACHE = { doctors: [], courses: [], links: [] };
+
+// ---------- أدوات ----------
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtSize(b) {
+  if (!b && b !== 0) return '';
+  if (b < 1024) return b + ' بايت';
+  if (b < 1048576) return (b / 1024).toFixed(0) + ' ك.ب';
+  return (b / 1048576).toFixed(1) + ' م.ب';
+}
+function fmtDate(iso) {
+  if (!iso) return '—';
+  try { return new Date(iso).toLocaleDateString('ar-SA', { year: 'numeric', month: 'short', day: 'numeric' }); }
+  catch (e) { return ''; }
+}
+function toast(msg, ms) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), ms || 3500);
+}
+function errMsg(e) {
+  const m = (e && (e.message || e.details)) || String(e);
+  if (/foreign key|violates foreign key|23503/i.test(m) || (e && e.code === '23503'))
+    return 'لا يمكن الحذف لأن له ملفات مرفوعة. يمكنك إيقافه بدل حذفه.';
+  if (/duplicate|unique/i.test(m)) return 'هذا موجود من قبل.';
+  if (/JWT|expired/i.test(m)) return 'انتهت الجلسة، فادخل من جديد.';
+  return 'حدث خطأ: ' + m;
+}
+async function q(promise) {
+  const r = await promise;
+  if (r.error) throw r.error;
+  return r.data;
+}
+function copy(text) {
+  try { navigator.clipboard.writeText(text); toast('تم النسخ'); }
+  catch (e) { prompt('انسخ النص:', text); }
+}
+function portalUrl() {
+  return location.href.replace(/admin\.html.*$/, '').replace(/[#?].*$/, '');
+}
+function norm(s) { return String(s || '').trim().replace(/\s+/g, ' '); }
+
+function modal(html, wide) {
+  $('modalRoot').innerHTML = '<div class="modal-bg" onclick="if(event.target===this) closeModal()">' +
+    '<div class="modal" style="' + (wide ? 'max-width:900px' : '') + '">' + html + '</div></div>';
+}
+function closeModal() { $('modalRoot').innerHTML = ''; }
+
+function show(view) {
+  ['loginView', 'loadingView', 'appView'].forEach(v => $(v).classList.toggle('hidden', v !== view));
+}
+
+// ---------- الدخول ----------
+async function signIn() {
+  $('loginErr').textContent = '';
+  $('loginBtn').disabled = true;
+  try {
+    const r = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+    if (r.error) throw r.error;
+    await afterLogin(r.data.session);
+  } catch (e) {
+    $('loginErr').textContent = /Invalid login/i.test(e.message || '') ? 'البريد أو كلمة المرور غير صحيحة.' : errMsg(e);
+  } finally {
+    $('loginBtn').disabled = false;
+  }
+}
+
+async function afterLogin(session) {
+  SESSION = session;
+  const isAdmin = await q(sb.rpc('is_admin'));
+  if (!isAdmin) {
+    await sb.auth.signOut();
+    show('loginView');
+    $('loginErr').textContent = 'هذا الحساب ليس له صلاحية الإدارة.';
+    return;
+  }
+  $('who').textContent = session.user.email;
+  $('userbar').classList.remove('hidden');
+  show('appView');
+  openTab(TAB);
+}
+
+async function signOut() {
+  await sb.auth.signOut();
+  location.reload();
+}
+
+sb.auth.onAuthStateChange((evt, session) => { if (session) SESSION = session; });
+
+// ---------- التبويبات ----------
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => openTab(b.dataset.tab));
+
+function openTab(name) {
+  TAB = name;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  ['track', 'doctors', 'courses', 'templates', 'files', 'import'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
+  const el = $('tab-' + name);
+  el.innerHTML = '<div class="card"><span class="spinner"></span> جارٍ التحميل...</div>';
+  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, import: loadImport }[name];
+  fn().catch(e => { el.innerHTML = '<div class="card err">' + esc(errMsg(e)) + '</div>'; });
+}
+
+async function loadCache() {
+  const [doctors, courses, links] = await Promise.all([
+    q(sb.from('doctors').select('id,name,email,section,active,code_created_at,notes').order('name')),
+    q(sb.from('courses').select('id,name,code,active,sort,notes').order('sort').order('name')),
+    q(sb.from('course_doctors').select('course_id,doctor_id'))
+  ]);
+  CACHE = { doctors, courses, links };
+}
+function sections() {
+  const s = new Set(['رجال', 'نساء']);
+  CACHE.doctors.forEach(d => d.section && s.add(d.section));
+  return [...s];
+}
+
+// =====================================================
+// المتابعة
+// =====================================================
+let TRACK = [];
+async function loadTrack() {
+  TRACK = await q(sb.rpc('admin_status'));
+  // تجميع لكل دكتور
+  const byDoc = {};
+  TRACK.forEach(r => {
+    const d = byDoc[r.doctor_id] || (byDoc[r.doctor_id] = { name: r.doctor_name, section: r.section, total: 0, done: 0 });
+    d.total += r.required_total; d.done += r.required_done;
+  });
+  const docs = Object.values(byDoc);
+  const stat = d => d.total && d.done >= d.total ? 'complete' : d.done === 0 ? 'none' : 'partial';
+  const n = { complete: 0, partial: 0, none: 0 };
+  docs.forEach(d => n[stat(d)]++);
+  const secs = [...new Set(TRACK.map(r => r.section).filter(Boolean))];
+
+  $('tab-track').innerHTML =
+    '<div class="row" style="margin-bottom:16px">' +
+      box('سلّموا كاملًا', n.complete, 'b-ok') + box('سلّموا ناقصًا', n.partial, 'b-part') +
+      box('لم يسلّموا', n.none, 'b-miss') + box('عدد الدكاترة', docs.length, 'b-info') +
+    '</div>' +
+    '<div class="card"><div class="row">' +
+      '<div><label>بحث بالاسم أو المقرر</label><input type="text" id="tq" oninput="drawTrack()"></div>' +
+      '<div><label>القسم</label><select id="ts" onchange="drawTrack()"><option value="">الكل</option>' +
+        secs.map(s => '<option>' + esc(s) + '</option>').join('') + '</select></div>' +
+      '<div><label>الحالة</label><select id="tt" onchange="drawTrack()"><option value="">الكل</option>' +
+        '<option value="complete">كامل</option><option value="partial">ناقص</option><option value="none">لم يسلّم</option></select></div>' +
+      '<div class="auto"><button onclick="exportTrack()">تحميل الجدول (يفتح في إكسل)</button></div>' +
+    '</div></div>' +
+    '<div class="card"><div class="table-wrap" id="trackTable"></div></div>';
+  drawTrack();
+}
+function box(label, num, cls) {
+  return '<div class="card" style="margin:0; text-align:center"><div class="muted">' + label + '</div>' +
+    '<div style="font-size:26px; font-weight:600"><span class="badge ' + cls + '" style="font-size:22px">' + num + '</span></div></div>';
+}
+function rowStatus(r) {
+  if (r.required_total && r.required_done >= r.required_total) return ['complete', '<span class="badge b-ok">كامل</span>'];
+  if (r.required_done === 0) return ['none', '<span class="badge b-miss">لم يسلّم</span>'];
+  return ['partial', '<span class="badge b-part">ناقص</span>'];
+}
+function trackFiltered() {
+  const t = norm($('tq') && $('tq').value).toLowerCase();
+  const s = $('ts') ? $('ts').value : '';
+  const st = $('tt') ? $('tt').value : '';
+  return TRACK.filter(r =>
+    (!t || (r.doctor_name + ' ' + r.course_name + ' ' + (r.course_code || '')).toLowerCase().includes(t)) &&
+    (!s || r.section === s) &&
+    (!st || rowStatus(r)[0] === st));
+}
+function drawTrack() {
+  const rows = trackFiltered();
+  if (!rows.length) { $('trackTable').innerHTML = '<p class="muted">لا توجد نتائج.</p>'; return; }
+  $('trackTable').innerHTML = '<table><thead><tr><th>الدكتور</th><th>القسم</th><th>المقرر</th><th>الإنجاز</th><th>الحالة</th><th>الناقص</th><th>آخر رفع</th></tr></thead><tbody>' +
+    rows.map(r => {
+      const p = r.required_total ? Math.round(r.required_done * 100 / r.required_total) : 0;
+      const miss = r.missing || [];
+      return '<tr><td>' + esc(r.doctor_name) + '</td><td>' + esc(r.section || '') + '</td>' +
+        '<td>' + esc(r.course_name) + (r.course_code ? ' <span class="muted">(' + esc(r.course_code) + ')</span>' : '') + '</td>' +
+        '<td style="min-width:110px">' + r.required_done + ' / ' + r.required_total +
+          '<div class="progress"><div style="width:' + p + '%"></div></div></td>' +
+        '<td>' + rowStatus(r)[1] + '</td>' +
+        '<td>' + (miss.length ? '<details><summary>' + miss.length + ' ملف</summary><ul style="margin:4px 0; padding-right:18px">' +
+            miss.map(m => '<li>' + esc(m) + '</li>').join('') + '</ul></details>' : '—') + '</td>' +
+        '<td>' + fmtDate(r.last_upload) + '</td></tr>';
+    }).join('') + '</tbody></table>';
+}
+function exportTrack() {
+  const rows = trackFiltered();
+  const head = ['الدكتور', 'القسم', 'البريد', 'المقرر', 'رمز المقرر', 'المطلوب', 'المرفوع', 'الحالة', 'الناقص', 'آخر رفع'];
+  const lines = [head].concat(rows.map(r => [r.doctor_name, r.section || '', r.email || '', r.course_name, r.course_code || '',
+    r.required_total, r.required_done,
+    { complete: 'كامل', partial: 'ناقص', none: 'لم يسلّم' }[rowStatus(r)[0]],
+    (r.missing || []).join('، '), r.last_upload ? new Date(r.last_upload).toISOString().slice(0, 10) : '']));
+  const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'متابعة-ملفات-المقررات-' + new Date().toISOString().slice(0, 10) + '.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+// =====================================================
+// الدكاترة
+// =====================================================
+async function loadDoctors() {
+  await loadCache();
+  const coursesOf = id => CACHE.links.filter(l => l.doctor_id === id)
+    .map(l => CACHE.courses.find(c => c.id === l.course_id)).filter(Boolean);
+  const noCode = CACHE.doctors.filter(d => d.active && !d.code_created_at).length;
+
+  $('tab-doctors').innerHTML =
+    '<div class="card"><h2>إضافة دكتور</h2><div class="row">' +
+      '<div><label>الاسم</label><input type="text" id="dn"></div>' +
+      '<div><label>البريد (اختياري)</label><input type="email" id="de" dir="ltr"></div>' +
+      '<div><label>القسم</label><input type="text" id="ds" list="secList" placeholder="رجال أو نساء"></div>' +
+      '<div class="auto"><button class="btn-primary" onclick="addDoctor()">إضافة</button></div>' +
+    '</div><datalist id="secList">' + sections().map(s => '<option>' + esc(s) + '</option>').join('') + '</datalist></div>' +
+    '<div class="card"><div class="slot-head"><h2 style="margin:0">الدكاترة (' + CACHE.doctors.length + ')</h2>' +
+      (noCode ? '<button onclick="bulkCodes()">إنشاء رموز لمن ليس له رمز (' + noCode + ')</button>' : '') + '</div>' +
+      '<div style="margin:10px 0"><input type="text" placeholder="بحث..." oninput="filterRows(this, \'docTable\')"></div>' +
+      '<div class="table-wrap"><table id="docTable"><thead><tr><th>الاسم</th><th>القسم</th><th>البريد</th><th>المقررات</th><th>رمز الدخول</th><th>الحالة</th><th></th></tr></thead><tbody>' +
+      CACHE.doctors.map(d => {
+        const cs = coursesOf(d.id);
+        return '<tr><td>' + esc(d.name) + '</td><td>' + esc(d.section || '') + '</td><td dir="ltr" style="text-align:right">' + esc(d.email || '') + '</td>' +
+          '<td>' + (cs.length ? cs.map(c => esc(c.name)).join('، ') : '<span class="muted">لا شيء</span>') + '</td>' +
+          '<td>' + (d.code_created_at ? '<span class="badge b-ok">موجود</span> <span class="muted">' + fmtDate(d.code_created_at) + '</span>' : '<span class="badge b-miss">لا يوجد</span>') + '</td>' +
+          '<td>' + (d.active ? '<span class="badge b-ok">نشط</span>' : '<span class="badge b-opt">موقوف</span>') + '</td>' +
+          '<td style="white-space:nowrap">' +
+            '<button class="btn-sm" onclick="newCode(\'' + d.id + '\')">رمز جديد</button> ' +
+            '<button class="btn-sm" onclick="editDoctor(\'' + d.id + '\')">تعديل</button> ' +
+            '<button class="btn-sm" onclick="toggleActive(\'doctors\', \'' + d.id + '\', ' + !d.active + ')">' + (d.active ? 'إيقاف' : 'تفعيل') + '</button> ' +
+            '<button class="btn-sm btn-danger" onclick="delRow(\'doctors\', \'' + d.id + '\', \'' + esc(String(d.name).replace(/['"\\]/g, '')) + '\')">حذف</button>' +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div></div>';
+}
+function filterRows(inp, tableId) {
+  const t = norm(inp.value).toLowerCase();
+  document.querySelectorAll('#' + tableId + ' tbody tr').forEach(tr => {
+    tr.style.display = !t || tr.textContent.toLowerCase().includes(t) ? '' : 'none';
+  });
+}
+async function addDoctor() {
+  const name = norm($('dn').value);
+  if (!name) { toast('اكتب اسم الدكتور'); return; }
+  try {
+    await q(sb.from('doctors').insert({ name, email: norm($('de').value) || null, section: norm($('ds').value) || null }));
+    toast('تمت الإضافة');
+    loadDoctors();
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+function editDoctor(id) {
+  const d = CACHE.doctors.find(x => x.id === id);
+  modal('<h2>تعديل بيانات الدكتور</h2>' +
+    '<label>الاسم</label><input type="text" id="ed_n" value="' + esc(d.name) + '">' +
+    '<label style="margin-top:8px">البريد</label><input type="email" id="ed_e" dir="ltr" value="' + esc(d.email || '') + '">' +
+    '<label style="margin-top:8px">القسم</label><input type="text" id="ed_s" list="secList" value="' + esc(d.section || '') + '">' +
+    '<label style="margin-top:8px">ملاحظات</label><textarea id="ed_no" rows="2">' + esc(d.notes || '') + '</textarea>' +
+    '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="saveDoctor(\'' + id + '\')">حفظ</button></div>' +
+    '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>');
+}
+async function saveDoctor(id) {
+  try {
+    await q(sb.from('doctors').update({
+      name: norm($('ed_n').value), email: norm($('ed_e').value) || null,
+      section: norm($('ed_s').value) || null, notes: $('ed_no').value.trim() || null
+    }).eq('id', id));
+    closeModal(); toast('تم الحفظ'); loadDoctors();
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+async function toggleActive(table, id, val) {
+  try { await q(sb.from(table).update({ active: val }).eq('id', id)); openTab(TAB); }
+  catch (e) { toast(errMsg(e), 5000); }
+}
+async function delRow(table, id, label) {
+  if (!confirm('هل تريد حذف «' + label + '» نهائيًا؟')) return;
+  try { await q(sb.from(table).delete().eq('id', id)); toast('تم الحذف'); openTab(TAB); }
+  catch (e) { toast(errMsg(e), 6000); }
+}
+function codeBlock(name, code) {
+  const link = portalUrl() + '#code=' + code;
+  return '<div class="card" style="margin-bottom:10px"><b>' + esc(name) + '</b>' +
+    '<div class="code-box" style="margin:8px 0">' + esc(code) + '</div>' +
+    '<div class="muted" style="direction:ltr; text-align:left; word-break:break-all">' + esc(link) + '</div>' +
+    '<div class="row" style="margin-top:8px"><div class="auto"><button class="btn-sm" onclick="copy(\'' + code + '\')">نسخ الرمز</button></div>' +
+    '<div class="auto"><button class="btn-sm" onclick="copy(\'' + link + '\')">نسخ رابط الدخول المباشر</button></div></div></div>';
+}
+async function newCode(id) {
+  const d = CACHE.doctors.find(x => x.id === id);
+  if (d.code_created_at && !confirm('لهذا الدكتور رمز من قبل. إنشاء رمز جديد يُبطل الرمز القديم. هل تريد المتابعة؟')) return;
+  try {
+    const code = await q(sb.rpc('admin_set_doctor_code', { p_doctor_id: id }));
+    modal('<h2>رمز الدخول الجديد</h2><p class="notice warn">يظهر الرمز هذه المرة وحدها، فانسخه وأرسله للدكتور الآن.</p>' +
+      codeBlock(d.name, code) + '<button onclick="closeModal(); loadDoctors()">تم</button>');
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+async function bulkCodes() {
+  const list = CACHE.doctors.filter(d => d.active && !d.code_created_at);
+  if (!confirm('سيُنشأ رمز لـ ' + list.length + ' دكتور. هل تريد المتابعة؟')) return;
+  modal('<h2>جارٍ إنشاء الرموز...</h2><span class="spinner"></span>');
+  const out = [];
+  for (const d of list) {
+    try { out.push({ d, code: await q(sb.rpc('admin_set_doctor_code', { p_doctor_id: d.id })) }); }
+    catch (e) { out.push({ d, code: null }); }
+  }
+  const base = portalUrl();
+  const text = out.filter(o => o.code).map(o => o.d.name + '\t' + (o.d.section || '') + '\t' + o.code + '\t' + base + '#code=' + o.code).join('\n');
+  modal('<h2>الرموز الجديدة</h2><p class="notice warn">تظهر الرموز هذه المرة وحدها. انسخ الجدول والصقه في ملف إكسل واحفظه في مكان آمن.</p>' +
+    '<button class="btn-primary" onclick="copy(document.getElementById(\'bulkText\').value)">نسخ الجدول كله</button>' +
+    '<textarea id="bulkText" rows="10" style="margin-top:10px; direction:ltr">' + esc(text) + '</textarea>' +
+    '<div style="margin-top:10px">' + out.map(o => o.code ? codeBlock(o.d.name, o.code) : '<div class="err">تعذّر إنشاء رمز لـ ' + esc(o.d.name) + '</div>').join('') + '</div>' +
+    '<button onclick="closeModal(); loadDoctors()">تم</button>', true);
+}
+
+// =====================================================
+// المقررات
+// =====================================================
+async function loadCourses() {
+  await loadCache();
+  const slots = await q(sb.from('slots').select('id,course_id,active'));
+  const teachers = id => CACHE.links.filter(l => l.course_id === id)
+    .map(l => CACHE.doctors.find(d => d.id === l.doctor_id)).filter(Boolean);
+
+  $('tab-courses').innerHTML =
+    '<div class="card"><h2>إضافة مقرر</h2><div class="row">' +
+      '<div><label>اسم المقرر</label><input type="text" id="cn"></div>' +
+      '<div><label>رمز المقرر (اختياري)</label><input type="text" id="cc" dir="ltr"></div>' +
+      '<div class="auto"><button class="btn-primary" onclick="addCourse()">إضافة</button></div>' +
+    '</div><p class="muted" style="margin:6px 0 0">يأخذ المقرر الجديد الملفات المطلوبة من «القائمة الافتراضية»، ثم تعدّلها له متى شئت.</p></div>' +
+    '<div class="card"><h2>المقررات (' + CACHE.courses.length + ')</h2>' +
+      '<div style="margin:10px 0"><input type="text" placeholder="بحث..." oninput="filterRows(this, \'courseTable\')"></div>' +
+      '<div class="table-wrap"><table id="courseTable"><thead><tr><th>المقرر</th><th>الرمز</th><th>الأساتذة</th><th>الملفات المطلوبة</th><th>الحالة</th><th></th></tr></thead><tbody>' +
+      CACHE.courses.map(c => {
+        const ts = teachers(c.id);
+        const sc = slots.filter(s => s.course_id === c.id && s.active).length;
+        return '<tr><td>' + esc(c.name) + '</td><td dir="ltr" style="text-align:right">' + esc(c.code || '') + '</td>' +
+          '<td>' + (ts.length ? ts.map(t => esc(t.name) + (t.section ? ' <span class="muted">(' + esc(t.section) + ')</span>' : '')).join('<br>') : '<span class="badge b-miss">لا أحد</span>') + '</td>' +
+          '<td>' + sc + ' خانة</td>' +
+          '<td>' + (c.active ? '<span class="badge b-ok">نشط</span>' : '<span class="badge b-opt">موقوف</span>') + '</td>' +
+          '<td style="white-space:nowrap">' +
+            '<button class="btn-sm" onclick="assignTeachers(\'' + c.id + '\')">الأساتذة</button> ' +
+            '<button class="btn-sm" onclick="editSlots(\'slots\', \'' + c.id + '\')">الملفات المطلوبة</button> ' +
+            '<button class="btn-sm" onclick="editCourse(\'' + c.id + '\')">تعديل</button> ' +
+            '<button class="btn-sm" onclick="toggleActive(\'courses\', \'' + c.id + '\', ' + !c.active + ')">' + (c.active ? 'إيقاف' : 'تفعيل') + '</button> ' +
+            '<button class="btn-sm btn-danger" onclick="delRow(\'courses\', \'' + c.id + '\', \'' + esc(String(c.name).replace(/['"\\]/g, '')) + '\')">حذف</button>' +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div></div>';
+}
+async function addCourse() {
+  const name = norm($('cn').value);
+  if (!name) { toast('اكتب اسم المقرر'); return; }
+  try {
+    await q(sb.from('courses').insert({ name, code: norm($('cc').value) || null }));
+    toast('تمت الإضافة'); loadCourses();
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+function editCourse(id) {
+  const c = CACHE.courses.find(x => x.id === id);
+  modal('<h2>تعديل المقرر</h2>' +
+    '<label>الاسم</label><input type="text" id="ec_n" value="' + esc(c.name) + '">' +
+    '<label style="margin-top:8px">الرمز</label><input type="text" id="ec_c" dir="ltr" value="' + esc(c.code || '') + '">' +
+    '<label style="margin-top:8px">الترتيب</label><input type="number" id="ec_s" value="' + (c.sort || 0) + '">' +
+    '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="saveCourse(\'' + id + '\')">حفظ</button></div>' +
+    '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>');
+}
+async function saveCourse(id) {
+  try {
+    await q(sb.from('courses').update({ name: norm($('ec_n').value), code: norm($('ec_c').value) || null, sort: Number($('ec_s').value) || 0 }).eq('id', id));
+    closeModal(); toast('تم الحفظ'); loadCourses();
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+function assignTeachers(courseId) {
+  const c = CACHE.courses.find(x => x.id === courseId);
+  const on = new Set(CACHE.links.filter(l => l.course_id === courseId).map(l => l.doctor_id));
+  const groups = {};
+  CACHE.doctors.forEach(d => { (groups[d.section || 'بدون قسم'] = groups[d.section || 'بدون قسم'] || []).push(d); });
+  modal('<h2>أساتذة مقرر «' + esc(c.name) + '»</h2>' +
+    '<input type="text" placeholder="بحث..." oninput="document.querySelectorAll(\'.tchk\').forEach(l=>l.style.display=l.textContent.includes(this.value.trim())?\'\':\'none\')">' +
+    Object.keys(groups).map(g => '<h3 style="margin-top:12px">' + esc(g) + '</h3>' +
+      groups[g].map(d => '<label class="tchk" style="display:flex; gap:8px; align-items:center; color:var(--ink)">' +
+        '<input type="checkbox" value="' + d.id + '" ' + (on.has(d.id) ? 'checked' : '') + '> ' + esc(d.name) +
+        (d.active ? '' : ' <span class="badge b-opt">موقوف</span>') + '</label>').join('')).join('') +
+    '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="saveTeachers(\'' + courseId + '\')">حفظ</button></div>' +
+    '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>');
+}
+async function saveTeachers(courseId) {
+  const want = new Set([...document.querySelectorAll('.tchk input:checked')].map(i => i.value));
+  const have = new Set(CACHE.links.filter(l => l.course_id === courseId).map(l => l.doctor_id));
+  const add = [...want].filter(id => !have.has(id)).map(id => ({ course_id: courseId, doctor_id: id }));
+  const del = [...have].filter(id => !want.has(id));
+  try {
+    if (add.length) await q(sb.from('course_doctors').insert(add));
+    if (del.length) await q(sb.from('course_doctors').delete().eq('course_id', courseId).in('doctor_id', del));
+    closeModal(); toast('تم الحفظ'); loadCourses();
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+
+// =====================================================
+// محرر الخانات (لمقرر أو للقائمة الافتراضية)
+// =====================================================
+let SLOT_CTX = null;
+async function editSlots(table, courseId) {
+  SLOT_CTX = { table, courseId };
+  let rows = sb.from(table).select('*').order('sort').order('title');
+  if (table === 'slots') rows = rows.eq('course_id', courseId);
+  rows = await q(rows);
+  const title = table === 'slots' ? 'الملفات المطلوبة لمقرر «' + esc(CACHE.courses.find(c => c.id === courseId).name) + '»'
+    : 'القائمة الافتراضية للملفات';
+  const html = slotEditorHtml(rows, table);
+  if (table === 'slots') modal('<h2>' + title + '</h2>' + html + '<div style="margin-top:12px"><button onclick="closeModal(); loadCourses()">إغلاق</button></div>', true);
+  else $('tab-templates').innerHTML = '<div class="card"><h2>' + title + '</h2>' +
+    '<p class="muted">هذه القائمة تُنسخ لكل مقرر جديد. تعديلها لا يغيّر المقررات الموجودة، إلا أن تضغط «أضفها لكل المقررات».</p>' + html + '</div>';
+}
+function slotEditorHtml(rows, table) {
+  const r = s => '<tr data-id="' + (s ? s.id : '') + '">' +
+    '<td style="width:70px"><input type="number" class="f-sort" value="' + (s ? s.sort : '') + '"></td>' +
+    '<td><input type="text" class="f-title" value="' + esc(s ? s.title : '') + '"></td>' +
+    '<td><input type="text" class="f-desc" value="' + esc(s ? s.description || '' : '') + '"></td>' +
+    '<td style="text-align:center"><input type="checkbox" class="f-req" ' + (!s || s.required ? 'checked' : '') + '></td>' +
+    '<td style="text-align:center"><input type="checkbox" class="f-shared" ' + (s && s.shared ? 'checked' : '') + '></td>' +
+    '<td style="text-align:center"><input type="checkbox" class="f-active" ' + (!s || s.active ? 'checked' : '') + '></td>' +
+    '<td style="white-space:nowrap"><button class="btn-sm btn-primary" onclick="saveSlot(this)">حفظ</button> ' +
+      (s ? '<button class="btn-sm btn-danger" onclick="deleteSlot(this)">حذف</button>' : '') +
+      (s && table === 'slot_templates' ? ' <button class="btn-sm" onclick="pushTemplate(\'' + s.id + '\')">أضفها لكل المقررات</button>' : '') +
+    '</td></tr>';
+  return '<div class="table-wrap"><table class="slot-editor"><thead><tr><th>الترتيب</th><th>اسم الملف</th><th>توضيح للدكتور</th><th>مطلوب</th><th title="ملف واحد للمقرر يرفعه أحد أساتذته، ويظهر في المقرر الذي له أستاذان فأكثر">مشترك</th><th>ظاهر</th><th></th></tr></thead><tbody>' +
+    rows.map(r).join('') + r(null) + '</tbody></table></div>' +
+    '<p class="muted">السطر الأخير فارغ لإضافة ملف جديد. «مشترك»: ملف واحد للمقرر يرفعه أحد أساتذته، ولا يظهر إلا إذا كان للمقرر أستاذان فأكثر. ' +
+    'إخفاء الخانة («ظاهر») يُبقي ملفاتها محفوظة، والحذف لا يجوز إذا كان فيها ملفات.</p>';
+}
+async function saveSlot(btn) {
+  const tr = btn.closest('tr');
+  const v = {
+    sort: Number(tr.querySelector('.f-sort').value) || 0,
+    title: norm(tr.querySelector('.f-title').value),
+    description: norm(tr.querySelector('.f-desc').value) || null,
+    required: tr.querySelector('.f-req').checked,
+    shared: tr.querySelector('.f-shared').checked,
+    active: tr.querySelector('.f-active').checked
+  };
+  if (!v.title) { toast('اكتب اسم الملف'); return; }
+  try {
+    if (tr.dataset.id) await q(sb.from(SLOT_CTX.table).update(v).eq('id', tr.dataset.id));
+    else {
+      if (SLOT_CTX.table === 'slots') v.course_id = SLOT_CTX.courseId;
+      await q(sb.from(SLOT_CTX.table).insert(v));
+    }
+    toast('تم الحفظ');
+    editSlots(SLOT_CTX.table, SLOT_CTX.courseId);
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+async function deleteSlot(btn) {
+  const tr = btn.closest('tr');
+  if (!confirm('هل تريد حذف هذه الخانة؟')) return;
+  try {
+    await q(sb.from(SLOT_CTX.table).delete().eq('id', tr.dataset.id));
+    toast('تم الحذف'); editSlots(SLOT_CTX.table, SLOT_CTX.courseId);
+  } catch (e) { toast(errMsg(e).replace('له ملفات', 'فيها ملفات').replace('إيقافه', 'إخفاؤها بإزالة علامة «ظاهر»'), 6000); }
+}
+async function pushTemplate(id) {
+  await loadCache();
+  const t = (await q(sb.from('slot_templates').select('*').eq('id', id)))[0];
+  const existing = await q(sb.from('slots').select('course_id,title'));
+  const targets = CACHE.courses.filter(c => !existing.some(s => s.course_id === c.id && norm(s.title) === norm(t.title)));
+  if (!targets.length) { toast('هذه الخانة موجودة في كل المقررات'); return; }
+  if (!confirm('ستُضاف خانة «' + t.title + '» إلى ' + targets.length + ' مقرر. هل تريد المتابعة؟')) return;
+  try {
+    await q(sb.from('slots').insert(targets.map(c => ({ course_id: c.id, title: t.title, description: t.description,
+      required: t.required, shared: t.shared, sort: t.sort, active: t.active }))));
+    toast('تمت الإضافة إلى ' + targets.length + ' مقرر');
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+async function loadTemplates() { await editSlots('slot_templates', null); }
+
+// =====================================================
+// الملفات المرفوعة
+// =====================================================
+let FILES = [];
+async function loadFiles() {
+  FILES = await q(sb.from('uploads')
+    .select('id,file_name,file_size,uploaded_at,uploaded_by,storage_url,doctors(name,section),courses(name,code),slots(title,sort)')
+    .order('uploaded_at', { ascending: false }));
+  $('tab-files').innerHTML = '<div class="card"><div class="slot-head"><h2 style="margin:0">الملفات المرفوعة (' + FILES.length + ')</h2></div>' +
+    '<div style="margin:10px 0"><input type="text" id="fq" placeholder="بحث باسم الدكتور أو المقرر أو الملف..." oninput="drawFiles()"></div>' +
+    '<div id="filesList"></div></div>';
+  drawFiles();
+}
+function drawFiles() {
+  const t = norm($('fq').value).toLowerCase();
+  const list = FILES.filter(f => !t || [f.file_name, f.doctors && f.doctors.name, f.courses && f.courses.name, f.slots && f.slots.title].join(' ').toLowerCase().includes(t));
+  if (!list.length) { $('filesList').innerHTML = '<p class="muted">لا توجد ملفات.</p>'; return; }
+  const tree = {};
+  list.forEach(f => {
+    const dn = (f.doctors && f.doctors.name) || '—';
+    const cn = (f.courses && f.courses.name) || '—';
+    ((tree[dn] = tree[dn] || {})[cn] = tree[dn][cn] || []).push(f);
+  });
+  $('filesList').innerHTML = Object.keys(tree).sort().map(dn =>
+    '<details open style="margin-bottom:10px"><summary><b>' + esc(dn) + '</b></summary>' +
+    Object.keys(tree[dn]).sort().map(cn => '<div style="margin:6px 18px 0 0"><div class="muted">' + esc(cn) + '</div>' +
+      tree[dn][cn].sort((a, b) => ((a.slots && a.slots.sort) || 0) - ((b.slots && b.slots.sort) || 0)).map(f =>
+        '<div class="file"><span class="name"><b>' + esc(f.slots && f.slots.title) + ':</b> ' + esc(f.file_name) + '</span>' +
+        '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' +
+        '<button class="btn-sm" onclick="adminOpen(\'' + f.id + '\')">فتح</button>' +
+        (f.storage_url ? '<a class="btn btn-sm" href="' + esc(f.storage_url) + '" target="_blank" rel="noopener">في درايف</a>' : '') +
+        '<button class="btn-sm btn-danger" onclick="adminDelete(\'' + f.id + '\', this)">حذف</button></div>').join('') +
+      '</div>').join('') + '</details>').join('');
+}
+async function scriptCall(payload) {
+  const r = await fetch(C.SCRIPT_URL, { method: 'POST', body: JSON.stringify(payload) });
+  return r.json();
+}
+async function adminOpen(id) {
+  const w = window.open('', '_blank');
+  if (w) w.document.write('<p dir="rtl" style="font-family:Tahoma;text-align:center;margin-top:60px">جارٍ فتح الملف...</p>');
+  try {
+    const r = await scriptCall({ action: 'admin_open', token: SESSION.access_token, upload_id: id });
+    if (!r.ok) throw new Error(r.error);
+    const bin = atob(r.data); const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: r.mime_type }));
+    if (w && /pdf|image/.test(r.mime_type || '')) w.location.href = url;
+    else { if (w) w.close(); const a = document.createElement('a'); a.href = url; a.download = r.file_name; document.body.appendChild(a); a.click(); a.remove(); }
+  } catch (e) { if (w) w.close(); toast(e.message || 'تعذّر فتح الملف', 5000); }
+}
+async function adminDelete(id, btn) {
+  if (!confirm('هل تريد حذف هذا الملف؟ يُنقل إلى سلة المحذوفات في درايف.')) return;
+  btn.disabled = true;
+  try {
+    const r = await scriptCall({ action: 'admin_delete', token: SESSION.access_token, upload_id: id });
+    if (!r.ok) throw new Error(r.error);
+    toast('تم الحذف'); loadFiles();
+  } catch (e) { btn.disabled = false; toast(e.message || 'تعذّر الحذف', 5000); }
+}
+
+// =====================================================
+// الإدخال الجماعي
+// =====================================================
+let IMPORT_ROWS = [];
+async function loadImport() {
+  $('tab-import').innerHTML = '<div class="card"><h2>إدخال الدكاترة والمقررات دفعة واحدة</h2>' +
+    '<p>جهّز في إكسل جدولًا بهذه الأعمدة بالترتيب، كل سطر فيه دكتور ومقرر واحد:</p>' +
+    '<div class="table-wrap"><table><thead><tr><th>اسم الدكتور</th><th>البريد</th><th>القسم (رجال/نساء)</th><th>اسم المقرر</th><th>رمز المقرر</th></tr></thead></table></div>' +
+    '<p class="muted">إن درّس الدكتور ثلاثة مقررات فله ثلاثة أسطر. وإن درّس المقررَ أستاذٌ وأستاذة فاكتب لكل واحد سطرًا بالرمز نفسه، فيصيران أستاذَي مقرر واحد. ' +
+    'حدّد الجدول في إكسل وانسخه، ثم الصقه هنا. ولا يتكرر شيء موجود من قبل.</p>' +
+    '<textarea id="imp" rows="10" placeholder="الصق هنا..."></textarea>' +
+    '<div class="row" style="margin-top:10px"><div class="auto"><button onclick="previewImport()">معاينة</button></div></div>' +
+    '<div id="impPreview" style="margin-top:12px"></div></div>';
+}
+function previewImport() {
+  const lines = $('imp').value.split(/\r?\n/).map(l => l.split('\t').map(norm)).filter(c => c.some(x => x));
+  if (lines.length && /اسم/.test(lines[0][0] || '')) lines.shift();
+  IMPORT_ROWS = lines.map(c => ({ name: c[0] || '', email: c[1] || '', section: c[2] || '', course: c[3] || '', code: c[4] || '' }))
+    .filter(r => r.name);
+  if (!IMPORT_ROWS.length) { $('impPreview').innerHTML = '<p class="err">لم أجد بيانات. تأكد أنك نسخت الجدول من إكسل.</p>'; return; }
+  $('impPreview').innerHTML = '<p><b>' + IMPORT_ROWS.length + ' سطر.</b> تأكد أن الأعمدة في أماكنها، ثم اضغط «إدخال».</p>' +
+    '<div class="table-wrap"><table><thead><tr><th>الدكتور</th><th>البريد</th><th>القسم</th><th>المقرر</th><th>الرمز</th></tr></thead><tbody>' +
+    IMPORT_ROWS.slice(0, 200).map(r => '<tr><td>' + esc(r.name) + '</td><td dir="ltr" style="text-align:right">' + esc(r.email) + '</td><td>' + esc(r.section) +
+      '</td><td>' + esc(r.course) + '</td><td dir="ltr" style="text-align:right">' + esc(r.code) + '</td></tr>').join('') +
+    '</tbody></table></div><button class="btn-primary" style="margin-top:10px" onclick="runImport(this)">إدخال</button>';
+}
+async function runImport(btn) {
+  btn.disabled = true; btn.textContent = 'جارٍ الإدخال...';
+  try {
+    await loadCache();
+    const docs = CACHE.doctors.slice(), courses = CACHE.courses.slice();
+    const links = new Set(CACHE.links.map(l => l.course_id + '|' + l.doctor_id));
+    let nd = 0, nc = 0, nl = 0;
+    for (const r of IMPORT_ROWS) {
+      let d = (r.email && docs.find(x => x.email && x.email.toLowerCase() === r.email.toLowerCase())) ||
+              docs.find(x => norm(x.name) === r.name && (!r.section || !x.section || x.section === r.section));
+      if (!d) {
+        d = (await q(sb.from('doctors').insert({ name: r.name, email: r.email || null, section: r.section || null }).select()))[0];
+        docs.push(d); nd++;
+      }
+      if (!r.course) continue;
+      let c = (r.code && courses.find(x => x.code && x.code.toLowerCase() === r.code.toLowerCase())) ||
+              (!r.code && courses.find(x => norm(x.name) === r.course));
+      if (!c) {
+        c = (await q(sb.from('courses').insert({ name: r.course, code: r.code || null }).select()))[0];
+        courses.push(c); nc++;
+      }
+      const key = c.id + '|' + d.id;
+      if (!links.has(key)) { await q(sb.from('course_doctors').insert({ course_id: c.id, doctor_id: d.id })); links.add(key); nl++; }
+    }
+    $('impPreview').innerHTML = '<div class="notice good">تم الإدخال: ' + nd + ' دكتور جديد، و' + nc + ' مقرر جديد، و' + nl + ' ربط بين دكتور ومقرر.<br>' +
+      'الخطوة التالية: من تبويب «الدكاترة» اضغط «إنشاء رموز لمن ليس له رمز».</div>';
+  } catch (e) {
+    btn.disabled = false; btn.textContent = 'إدخال';
+    toast(errMsg(e), 6000);
+  }
+}
+
+// ---------- البدء ----------
+(async function init() {
+  const { data } = await sb.auth.getSession();
+  if (data && data.session) {
+    try { await afterLogin(data.session); return; } catch (e) {}
+  }
+  show('loginView');
+})();
+</script>
+</body>
+</html>

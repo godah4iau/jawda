@@ -38,7 +38,7 @@ button, input, select, textarea { font: inherit; }
 .brand .names { min-width: 0; line-height: 1.35; }
 .topbar h1 { font-size: 22px; margin: 0; font-weight: 600; color: #fff; }
 .topbar h1 .tag { font-size: 15px; color: #dbe8df; font-weight: 400; margin-inline-start: 8px; }
-.iau { height: 66px; width: auto; flex: 0 0 auto; background: #fff; border-radius: 10px; padding: 4px 8px; box-sizing: content-box; }
+.iau { height: 62px; width: auto; flex: 0 0 auto; filter: grayscale(1) invert(1) brightness(1.6) contrast(1.2); mix-blend-mode: screen; opacity: .95; }
 .top-end { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .brand .org { font-size: 12.5px; color: #cfe0d5; }
 .topbar .who { font-size: 15px; color: #fff; }

@@ -16,7 +16,7 @@
     <img src="logo-light.svg?v=1" alt="">
     <div class="names">
       <h1><span id="title">نسق</span><span class="iau-sub">IAU</span> <span class="tag" id="tag">منصة ملفات المقررات</span></h1>
-      <div class="org" id="org">لجنة الجودة · قسم الشريعة · كلية الشريعة والقانون · جامعة الإمام عبدالرحمن بن فيصل</div>
+      <div class="org" id="org">لجنة الجودة بقسم الشريعة</div>
     </div>
   </div>
   <div class="top-end">
@@ -85,6 +85,7 @@ const MIME = {
 
 // ---------- أدوات ----------
 const $ = id => document.getElementById(id);
+function sec(s) { return ({'رجال':'شطر الطلاب','نساء':'شطر الطالبات'})[s] || s || ''; }
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
@@ -330,8 +331,8 @@ async function loadBoard() {
     $('board').innerHTML =
       '<div class="board-sum">' + ['complete', 'partial', 'none'].map(k =>
         '<span class="badge ' + cls[k] + '">' + lab[k] + ': ' + count(k) + '</span>').join(' ') + '</div>' +
-      secs.map(sec => (sec ? '<h3 style="margin-top:14px">' + esc(sec) + '</h3>' : '') +
-        '<div class="board-grid">' + rows.filter(x => (x.section || '') === sec).map(x =>
+      secs.map(sc => (sc ? '<h3 style="margin-top:14px">' + esc(sec(sc)) + '</h3>' : '') +
+        '<div class="board-grid">' + rows.filter(x => (x.section || '') === sc).map(x =>
           '<div class="board-item ' + x.status + '"><span>' + esc(x.name) + '</span>' +
           '<span class="badge ' + cls[x.status] + '">' + lab[x.status] +
           (x.status === 'partial' && x.total ? ' ' + Math.round(x.done * 100 / x.total) + '%' : '') + '</span></div>'
@@ -387,7 +388,7 @@ function renderTeam(c) {
     team.map(t => {
       const done = t.req_count && t.done_count >= t.req_count;
       return '<div class="team-member"><div class="slot-head"><div><b>' + esc(t.name) + '</b>' +
-        (t.section ? ' <span class="muted">(' + esc(t.section) + ')</span>' : '') + '</div>' +
+        (t.section ? ' <span class="muted">(' + esc(sec(t.section)) + ')</span>' : '') + '</div>' +
         '<span class="badge ' + (done ? 'b-ok' : t.done_count ? 'b-part' : 'b-miss') + '">' + t.done_count + ' من ' + t.req_count + '</span></div>' +
         (t.files.length ? t.files.map(f =>
           '<div class="file"><span class="name"><b>' + esc(f.slot_title) + ':</b> ' + esc(f.file_name) + '</span>' +

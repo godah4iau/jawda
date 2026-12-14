@@ -39,6 +39,7 @@
 </section>
 
 <main id="appView" class="wrap wide hidden">
+  <div class="card termbar" id="termBar"></div>
   <nav class="tabs" id="tabs">
     <button data-tab="track" class="active">المتابعة</button>
     <button data-tab="doctors">الدكاترة</button>
@@ -176,7 +177,89 @@ async function afterLogin(session) {
   }
   $('userbar').classList.remove('hidden');
   show('appView');
+  await loadTerms();
   openTab(TAB);
+}
+
+// =====================================================
+// الفصول الدراسية
+// =====================================================
+let TERMS = [], CUR_TERM = null, SEL_TERM = null;
+const termOf = id => TERMS.find(t => t.id === id) || {};
+async function loadTerms() {
+  const [terms, cur] = await Promise.all([
+    q(sb.from('terms').select('id,name,status,sort').order('sort')),
+    q(sb.rpc('current_term_id'))
+  ]);
+  TERMS = terms; CUR_TERM = cur;
+  if (!SEL_TERM || !TERMS.some(t => t.id === SEL_TERM)) SEL_TERM = CUR_TERM || (TERMS[0] && TERMS[0].id);
+  drawTermBar();
+}
+function drawTermBar() {
+  const t = termOf(SEL_TERM);
+  const isCur = SEL_TERM === CUR_TERM;
+  $('termBar').innerHTML =
+    '<div class="row" style="align-items:center">' +
+      '<div style="flex:0 1 360px"><label>الفصل الدراسي</label><select id="termSel" onchange="pickTerm(this.value)">' +
+        TERMS.map(x => '<option value="' + x.id + '"' + (x.id === SEL_TERM ? ' selected' : '') + '>' + esc(x.name) +
+          (x.id === CUR_TERM ? ' (الحالي)' : '') + (x.status === 'closed' ? ' (مغلق)' : '') + '</option>').join('') +
+      '</select></div>' +
+      '<div class="auto" style="padding-top:22px">' +
+        (isCur ? '<span class="badge b-info">يراه الدكاترة الآن</span> ' : '<span class="badge b-opt">أرشيف: لا يراه الدكاترة</span> ') +
+        (t.status === 'closed' ? '<span class="badge b-miss">مغلق: لا رفع ولا حذف</span>' : '<span class="badge b-ok">مفتوح</span>') +
+      '</div>' +
+      (isViewer() ? '' :
+      '<div class="auto" style="padding-top:22px; display:flex; gap:6px; flex-wrap:wrap">' +
+        (isCur ? '' : '<button class="btn-sm" onclick="makeCurrent()">اجعله الفصل الحالي</button>') +
+        '<button class="btn-sm" onclick="toggleTermStatus()">' + (t.status === 'closed' ? 'فتح الفصل' : 'إغلاق الفصل') + '</button>' +
+        '<button class="btn-sm" onclick="renameTerm()">تعديل الاسم</button>' +
+        '<button class="btn-sm btn-primary" onclick="newTermForm()">فصل جديد</button>' +
+      '</div>') +
+    '</div>';
+}
+function pickTerm(id) { SEL_TERM = id; drawTermBar(); openTab(TAB); }
+async function makeCurrent() {
+  const t = termOf(SEL_TERM);
+  if (!confirm('سيصير «' + t.name + '» هو الفصل الذي يراه الدكاترة، ويختفي عنهم الفصل الحالي. هل تريد المتابعة؟')) return;
+  try { await q(sb.rpc('admin_set_current_term', { p_term: SEL_TERM })); toast('صار «' + t.name + '» الفصل الحالي'); await loadTerms(); openTab(TAB); }
+  catch (e) { toast(errMsg(e), 5000); }
+}
+async function toggleTermStatus() {
+  const t = termOf(SEL_TERM), closing = t.status !== 'closed';
+  if (!confirm(closing ? 'إغلاق «' + t.name + '»: لا يستطيع الدكاترة بعده رفع ملف فيه ولا حذفه، وتبقى ملفاته محفوظة. هل تريد المتابعة؟'
+                       : 'فتح «' + t.name + '» من جديد للرفع والحذف؟')) return;
+  try { await q(sb.from('terms').update({ status: closing ? 'closed' : 'open' }).eq('id', SEL_TERM)); toast(closing ? 'أُغلق الفصل' : 'فُتح الفصل'); await loadTerms(); }
+  catch (e) { toast(errMsg(e), 5000); }
+}
+async function renameTerm() {
+  const t = termOf(SEL_TERM);
+  const name = norm(prompt('اسم الفصل:', t.name) || '');
+  if (!name || name === t.name) return;
+  try { await q(sb.from('terms').update({ name }).eq('id', SEL_TERM)); toast('تم الحفظ'); await loadTerms(); }
+  catch (e) { toast(errMsg(e), 5000); }
+}
+function newTermForm() {
+  modal('<h2>فصل دراسي جديد</h2>' +
+    '<label>اسم الفصل</label><input type="text" id="nt_name" placeholder="مثل: الفصل الثاني 1448-1449هـ">' +
+    '<label style="margin-top:12px">ماذا يحوي؟</label>' +
+    '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="radio" name="nt_mode" value="copy" checked> ' +
+      'نسخة من فصل سابق: مقرراته وأساتذتها ومنسقوها وقائمة ملفاتها، ثم تعدّل ما تغيّر</label>' +
+    '<select id="nt_from" style="margin:6px 0 8px">' + TERMS.map(x => '<option value="' + x.id + '"' + (x.id === SEL_TERM ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' +
+    '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="radio" name="nt_mode" value="empty"> فارغ: أدخل المقررات من «إدخال جماعي»</label>' +
+    '<p class="muted">لا تُنسخ الملفات المرفوعة، فتبقى في فصلها. والفصل الجديد لا يراه الدكاترة حتى تضغط «اجعله الفصل الحالي».</p>' +
+    '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="createTerm(this)">إنشاء</button></div>' +
+    '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>');
+}
+async function createTerm(btn) {
+  const name = norm($('nt_name').value);
+  if (!name) { toast('اكتب اسم الفصل'); return; }
+  const copy = document.querySelector('input[name=nt_mode]:checked').value === 'copy';
+  btn.disabled = true; btn.textContent = 'جارٍ الإنشاء...';
+  try {
+    const id = await q(sb.rpc('admin_new_term', { p_name: name, p_copy_from: copy ? $('nt_from').value : null }));
+    closeModal(); SEL_TERM = id; await loadTerms(); openTab('courses');
+    toast('أُنشئ «' + name + '». راجع مقرراته وأساتذته، ثم اجعله الفصل الحالي حين يبدأ.', 7000);
+  } catch (e) { btn.disabled = false; btn.textContent = 'إنشاء'; toast(errMsg(e), 6000); }
 }
 
 async function signOut() {
@@ -203,10 +286,10 @@ function openTab(name) {
 async function loadCache() {
   const [doctors, courses, links] = await Promise.all([
     q(sb.from('doctors').select('id,name,email,section,active,code_created_at,notes,last_seen_at').order('name')),
-    q(sb.from('courses').select('id,name,code,active,sort,notes,coordinator_id').order('sort').order('name')),
-    q(sb.from('course_doctors').select('course_id,doctor_id'))
+    q(sb.from('courses').select('id,name,code,active,sort,notes,coordinator_id').eq('term_id', SEL_TERM).order('sort').order('name')),
+    q(sb.from('course_doctors').select('course_id,doctor_id,courses!inner(term_id)').eq('courses.term_id', SEL_TERM))
   ]);
-  CACHE = { doctors, courses, links };
+  CACHE = { doctors, courses, links: links.map(l => ({ course_id: l.course_id, doctor_id: l.doctor_id })) };
 }
 function sections() {
   const s = new Set(['رجال', 'نساء']);
@@ -219,7 +302,7 @@ function sections() {
 // =====================================================
 let TRACK = [];
 async function loadTrack() {
-  const [tr, seen] = await Promise.all([q(sb.rpc('admin_status')), q(sb.from('doctors').select('id,last_seen_at'))]);
+  const [tr, seen] = await Promise.all([q(sb.rpc('admin_status', { p_term: SEL_TERM })), q(sb.from('doctors').select('id,last_seen_at'))]);
   TRACK = tr;
   const seenMap = {}; seen.forEach(d => seenMap[d.id] = d.last_seen_at);
   TRACK.forEach(r => r.last_seen = seenMap[r.doctor_id] || null);
@@ -453,7 +536,7 @@ async function addCourse() {
   const name = norm($('cn').value);
   if (!name) { toast('اكتب اسم المقرر'); return; }
   try {
-    await q(sb.from('courses').insert({ name, code: norm($('cc').value) || null }));
+    await q(sb.from('courses').insert({ name, code: norm($('cc').value) || null, term_id: SEL_TERM }));
     toast('تمت الإضافة'); loadCourses();
   } catch (e) { toast(errMsg(e), 5000); }
 }
@@ -588,7 +671,8 @@ async function loadTemplates() { await editSlots('slot_templates', null); }
 let FILES = [];
 async function loadFiles() {
   FILES = await q(sb.from('uploads')
-    .select('id,file_name,file_size,uploaded_at,uploaded_by,storage_url,doctors(name,section),courses(name,code),slots(title,sort)')
+    .select('id,file_name,file_size,uploaded_at,uploaded_by,storage_url,doctors(name,section),courses!inner(name,code,term_id),slots(title,sort)')
+    .eq('courses.term_id', SEL_TERM)
     .order('uploaded_at', { ascending: false }));
   const st = isViewer() ? [] : await q(sb.from('settings').select('key,value').in('key', ['last_sync', 'last_backup']));
   const last = {}; (st || []).forEach(r => last[r.key] = r.value);
@@ -876,6 +960,7 @@ async function sendMailNow(btn) {
 let IMPORT_ROWS = [];
 async function loadImport() {
   $('tab-import').innerHTML = '<div class="card"><h2>إدخال الدكاترة والمقررات دفعة واحدة</h2>' +
+    '<p class="notice info">تُدخل المقررات في فصل: <b>' + esc(termOf(SEL_TERM).name || '') + '</b>. ولإدخالها في فصل آخر اختره من أعلى الصفحة.</p>' +
     '<p>جهّز في إكسل جدولًا بهذه الأعمدة بالترتيب، كل سطر فيه دكتور ومقرر واحد:</p>' +
     '<div class="table-wrap"><table><thead><tr><th>اسم الدكتور</th><th>البريد</th><th>القسم (رجال/نساء)</th><th>اسم المقرر</th><th>رمز المقرر</th></tr></thead></table></div>' +
     '<p class="muted">إن درّس الدكتور ثلاثة مقررات فله ثلاثة أسطر. وإن درّس المقررَ أستاذٌ وأستاذة فاكتب لكل واحد سطرًا بالرمز نفسه، فيصيران أستاذَي مقرر واحد. ' +
@@ -914,7 +999,7 @@ async function runImport(btn) {
       let c = (r.code && courses.find(x => x.code && x.code.toLowerCase() === r.code.toLowerCase())) ||
               (!r.code && courses.find(x => norm(x.name) === r.course));
       if (!c) {
-        c = (await q(sb.from('courses').insert({ name: r.course, code: r.code || null }).select()))[0];
+        c = (await q(sb.from('courses').insert({ name: r.course, code: r.code || null, term_id: SEL_TERM }).select()))[0];
         courses.push(c); nc++;
       }
       const key = c.id + '|' + d.id;

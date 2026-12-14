@@ -300,7 +300,7 @@ function render() {
       (c.is_coordinator ? '<div><span class="badge b-info">أنت منسق هذا المقرر</span></div>'
         : c.coordinator_name ? '<div class="muted">منسق المقرر: ' + esc(c.coordinator_name) + '</div>' : '') +
       '<div class="progress" style="margin:10px 0 6px"><div style="width:' + cp + '%"></div></div>' +
-      c.slots.map(s => renderSlot(s, accept)).join('') +
+      c.slots.map(s => renderSlot(s, accept, c)).join('') +
       (c.is_coordinator ? renderTeam(c) : '') +
       '</section>';
   }).join('');
@@ -341,7 +341,9 @@ async function loadBoard() {
   }
 }
 
-function renderSlot(s, accept) {
+function renderSlot(s, accept, c) {
+  // من يراجع ملفات هذه الخانة: المنسق، أو لجنة الجودة (ملفات المنسق نفسه، والمقرر الذي لا منسق له، والملف المشترك)
+  const byCoord = !!(c && c.coordinator_name && !c.is_coordinator && !s.shared);
   const has = slotDone(s);
   const badge = has ? '<span class="badge b-ok">مرفوع ✓</span>'
     : (s.shared && s.can_upload === false) ? '<span class="badge b-opt">لم يُرفع بعد</span>'
@@ -353,7 +355,7 @@ function renderSlot(s, accept) {
     '<div class="file">' +
       '<span class="name">📄 ' + esc(f.file_name) + '</span>' +
       '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) +
-        (f.mine ? '' : ' · رفعه: ' + esc(f.uploader || '')) + '</span>' + reviewBadge(f) +
+        (f.mine ? '' : ' · رفعه: ' + esc(f.uploader || '')) + '</span>' + reviewBadge(f, byCoord ? 'own-coord' : 'own-quality') +
       '<button class="btn-sm" onclick="viewFile(\'' + f.id + '\')">عرض</button>' +
       '<button class="btn-sm" onclick="downloadFile(\'' + f.id + '\', this)">تنزيل</button>' +
       (f.mine ? '<button class="btn-sm" onclick="pickFile(\'' + s.id + '\', \'' + f.id + '\')">استبدال</button>' +
@@ -389,7 +391,7 @@ function renderTeam(c) {
         '<span class="badge ' + (done ? 'b-ok' : t.done_count ? 'b-part' : 'b-miss') + '">' + t.done_count + ' من ' + t.req_count + '</span></div>' +
         (t.files.length ? t.files.map(f =>
           '<div class="file"><span class="name"><b>' + esc(f.slot_title) + ':</b> ' + esc(f.file_name) + '</span>' +
-          '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' + reviewBadge(f) +
+          '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' + reviewBadge(f, 'team') +
           '<button class="btn-sm" onclick="viewFile(\'' + f.id + '\')">عرض</button>' +
           '<button class="btn-sm" onclick="downloadFile(\'' + f.id + '\', this)">تنزيل</button>' +
           (f.review_status !== 'approved' ? '<button class="btn-sm btn-ok" onclick="reviewFile(\'' + f.id + '\', \'approved\', this)">اعتماد</button>' : '') +
@@ -404,10 +406,17 @@ function renderTeam(c) {
 // ---------- الاعتماد ----------
 const REVIEW = {
   approved: '<span class="badge b-ok">معتمد ✓</span>',
-  changes: '<span class="badge b-miss">يحتاج تعديلًا</span>',
-  pending: '<span class="badge b-opt">بانتظار الاعتماد</span>'
+  changes: '<span class="badge b-miss">يحتاج تعديلًا</span>'
 };
-function reviewBadge(f) { return REVIEW[f.review_status] || ''; }
+const PENDING = {
+  'own-coord': 'تم الرفع، وجارٍ مراجعته من قبل المنسق',
+  'own-quality': 'تم الرفع، وجارٍ مراجعته من قبل لجنة الجودة',
+  'team': 'بانتظار مراجعتك'
+};
+function reviewBadge(f, who) {
+  if (f.review_status === 'pending' || !f.review_status) return '<span class="badge b-opt">' + (PENDING[who] || PENDING['own-quality']) + '</span>';
+  return REVIEW[f.review_status] || '';
+}
 function reviewNote(f) {
   if (f.review_status !== 'changes' || !f.review_note) return '';
   return '<div class="review-note"><b>المطلوب' + (f.reviewed_by ? ' (' + esc(f.reviewed_by) + ')' : '') + ':</b> ' + esc(f.review_note) + '</div>';

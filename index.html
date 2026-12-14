@@ -376,12 +376,12 @@ function renderSlot(s, accept) {
   '</div>';
 }
 
-// ملفات أساتذة المقرر: يراها المنسق ليصنع منها الملف الموحد (عرض وتنزيل فقط)
+// ملفات أساتذة المقرر: يراها المنسق ليصنع منها تقرير المقرر المدمج (عرض وتنزيل فقط)
 function renderTeam(c) {
   const team = c.team || [];
   if (!team.length) return '';
   return '<details class="team" open><summary><b>ملفات أساتذة المقرر (' + team.length + ')</b> ' +
-    '<span class="muted">اطّلع عليها واعتمدها، أو اطلب تعديلها بملاحظة يراها صاحبها. واختر منها ما تضعه في الملف الموحد.</span></summary>' +
+    '<span class="muted">اطّلع عليها واعتمدها، أو اطلب تعديلها بملاحظة يراها صاحبها. واختر منها ما تضعه في تقرير المقرر المدمج.</span></summary>' +
     team.map(t => {
       const done = t.req_count && t.done_count >= t.req_count;
       return '<div class="team-member"><div class="slot-head"><div><b>' + esc(t.name) + '</b>' +

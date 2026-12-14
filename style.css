@@ -217,3 +217,23 @@ tr:hover td { background: #f9faf7; }
 .btn-ok { color: var(--ok); border-color: #bfe5d1; }
 .btn-ok:hover { background: var(--ok-bg); }
 .review-note { flex: 1 1 100%; background: var(--bad-bg); color: #7a3a2a; border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+
+/* أزرار الفرز حسب المراجعة */
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.chip { border-radius: 999px; padding: 5px 14px; font-size: 14px; background: #fff; border: 1px solid var(--line); color: var(--ink); }
+.chip b { margin-inline-start: 4px; }
+.chip.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+.chip-approved:not(.on) b { color: var(--ok); }
+.chip-pending:not(.on) b { color: var(--warn); }
+.chip-changes:not(.on) b { color: var(--bad); }
+
+/* مهام المنسق */
+.coord-tasks { border-inline-start: 5px solid var(--warn); background: var(--warn-bg); }
+.coord-tasks.done { border-inline-start-color: var(--ok); background: var(--ok-bg); }
+.coord-tasks h2 { font-size: 17px; margin: 0 0 8px; }
+.coord-tasks ul { margin: 0; padding-inline-start: 20px; }
+.coord-tasks li { margin: 3px 0; }
+
+/* نافذة الإقرار */
+.ack-text { background: var(--brand-2); border-radius: 10px; padding: 14px 16px; line-height: 2; margin: 10px 0; }
+.ack-check { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 15px; margin: 8px 0 14px; }

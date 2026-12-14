@@ -666,7 +666,7 @@ function editCourse(id) {
     '<label style="margin-top:8px">منسق المقرر</label><select id="ec_co"><option value="">— بلا منسق —</option>' +
       CACHE.links.filter(l => l.course_id === id).map(l => CACHE.doctors.find(d => d.id === l.doctor_id)).filter(Boolean)
         .map(d => '<option value="' + d.id + '"' + (d.id === c.coordinator_id ? ' selected' : '') + '>' + esc(d.name) + '</option>').join('') +
-    '</select><div class="muted">المنسق يرى ملفات أساتذة المقرر، ويرفع الملف الموحد وحده.</div>' +
+    '</select><div class="muted">المنسق يرى ملفات أساتذة المقرر، ويرفع تقرير المقرر المدمج وحده.</div>' +
     '<label style="margin-top:8px">الترتيب</label><input type="number" id="ec_s" value="' + (c.sort || 0) + '">' +
     '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="saveCourse(\'' + id + '\')">حفظ</button></div>' +
     '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>');

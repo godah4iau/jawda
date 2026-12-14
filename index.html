@@ -7,7 +7,7 @@
 <link rel="icon" href="logo.svg?v=4" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 
@@ -23,12 +23,14 @@
     <img class="iau" src="iau-logo.svg?v=2" alt="جامعة الإمام عبدالرحمن بن فيصل">
   <div class="row auto hidden" id="userbar" style="align-items:center; flex:0 0 auto">
     <span class="who" id="who"></span>
+    <button class="btn-sm bell hidden" id="bellBtn" onclick="toggleBell(event)" title="الإعلانات" aria-label="الإعلانات">🔔<span class="bell-n hidden" id="bellCount">0</span></button>
     <button class="btn-sm" onclick="refresh(true)">تحديث</button>
     <button class="btn-sm" onclick="logout()">خروج</button>
   </div>
   </div>
 </header>
 <div id="deadlineBar"></div>
+<div class="bell-panel hidden" id="bellPanel"><div class="slot-head"><h2 style="margin:0">الإعلانات</h2><button class="btn-sm" onclick="toggleBell()">إغلاق</button></div><div id="bellList"></div></div>
 
 <!-- شاشة الدخول -->
 <section id="loginView" class="wrap hidden">
@@ -285,7 +287,7 @@ function render() {
   $('summary').innerHTML = coordTasks(d) + html;
 
   // الإعلانات
-  drawAnn(d.announcements || []);
+  loadAnn();
 
   // المقررات
   const accept = (st.allowed_extensions || []).map(e => '.' + e).join(',');
@@ -463,27 +465,45 @@ function askAck(text) {
 }
 
 // ---------- الإعلانات ----------
-// الإعلان الذي لم يُطوَ بعد يظهر مفتوحًا عليه «جديد»، ومتى طواه الأستاذ حُفظ ذلك على جهازه
-function annSeen() { try { return JSON.parse(load('ann_seen') || '[]'); } catch (e) { return []; } }
-function drawAnn(list) {
-  const seen = annSeen();
-  $('announcements').innerHTML = list.map(a => {
-    const isNew = seen.indexOf(a.id) === -1;
-    return '<details class="ann' + (isNew ? ' new' : '') + '" data-id="' + esc(a.id) + '"' + (isNew ? ' open' : '') + '>' +
-      '<summary><span class="ann-ic">📢</span><b>' + esc(a.title) + '</b>' +
-        (isNew ? ' <span class="badge b-gold">جديد</span>' : '') +
-        '<span class="ann-date">' + fmtDate(a.created_at) + '</span></summary>' +
-      (a.body ? '<div class="ann-body">' + esc(a.body) + '</div>' : '') +
-    '</details>';
-  }).join('');
-  $('announcements').querySelectorAll('details.ann').forEach(el => el.addEventListener('toggle', () => {
-    if (el.open) return;
-    const ids = annSeen();
-    if (ids.indexOf(el.dataset.id) === -1) { ids.push(el.dataset.id); store('ann_seen', JSON.stringify(ids.slice(-200))); }
-    el.classList.remove('new');
-    const b = el.querySelector('.b-gold'); if (b) b.remove();
-  }));
+// غير المقروء والمثبّت يظهران أعلى الصفحة، وكل الإعلانات في قائمة الجرس. والقراءة تُحفظ في المنصة
+let ANN = [];
+async function loadAnn() {
+  try { ANN = (await rpc('portal_announcements', { p_code: CODE })) || []; } catch (e) { return; }
+  drawAnn();
 }
+function annItem(a, inBell) {
+  return '<div class="ann' + (a.read ? '' : ' new') + (a.pinned ? ' pinned' : '') + '">' +
+    '<div class="ann-head"><span class="ann-ic">' + (a.pinned ? '📌' : '📢') + '</span><b>' + esc(a.title) + '</b>' +
+      (a.read ? '' : ' <span class="badge b-gold">جديد</span>') +
+      '<span class="ann-date">' + fmtDate(a.created_at) + '</span></div>' +
+    (a.body ? '<div class="ann-body">' + linkify(a.body) + '</div>' : '') +
+    (!inBell && !a.read ? '<div class="ann-act"><button class="btn-sm" onclick="markRead([\'' + a.id + '\'])">اطَّلعتُ عليه</button></div>' : '') +
+  '</div>';
+}
+function drawAnn() {
+  const top = ANN.filter(a => !a.read || a.pinned);
+  $('announcements').innerHTML = top.map(a => annItem(a, false)).join('');
+  const n = ANN.filter(a => !a.read).length;
+  $('bellCount').textContent = n; $('bellCount').classList.toggle('hidden', !n);
+  $('bellBtn').classList.toggle('hidden', !ANN.length);
+  $('bellList').innerHTML = ANN.length ? ANN.map(a => annItem(a, true)).join('') : '<p class="muted">لا توجد إعلانات.</p>';
+}
+async function markRead(ids) {
+  ids = ids.filter(id => ANN.some(a => a.id === id && !a.read));
+  if (!ids.length) return;
+  ANN.forEach(a => { if (ids.indexOf(a.id) !== -1) a.read = true; });
+  drawAnn();
+  try { await rpc('ann_mark_read', { p_code: CODE, p_ids: ids }); } catch (e) {}
+}
+function toggleBell(ev) {
+  if (ev) ev.stopPropagation();
+  const p = $('bellPanel'), open = p.classList.toggle('hidden') === false;
+  if (open) setTimeout(() => markRead(ANN.map(a => a.id)), 1500);
+}
+document.addEventListener('click', e => {
+  const p = $('bellPanel');
+  if (p && !p.classList.contains('hidden') && !e.target.closest('#bellPanel') && !e.target.closest('#bellBtn')) p.classList.add('hidden');
+});
 
 // ---------- مهام المنسق ----------
 function coordTasks(d) {

@@ -11,8 +11,13 @@
     return h + (h && g ? ' — الموافق ' : '') + g;
   }
 
-  var timer = null;
+  var timer = null, LAST = null, ME = null;
+  // حال الأستاذ نفسه (تضعها صفحته): كم بقي عليه من الملفات المطلوبة
+  function setPersonal(me) { ME = me; if (LAST) drawCountdown(LAST); }
+  function nDays(n) { return n === 1 ? 'يوم واحد' : n === 2 ? 'يومين' : n <= 10 ? n + ' أيام' : n + ' يومًا'; }
+  function nFiles(n) { return n === 1 ? 'ملف واحد' : n === 2 ? 'ملفان' : n <= 10 ? n + ' ملفات' : n + ' ملفًا'; }
   function drawCountdown(b) {
+    LAST = b;
     var box = document.getElementById('deadlineBar');
     if (!box) return;
     if (b.deadline_show === false || !b.deadline) { box.innerHTML = ''; return; }
@@ -21,16 +26,28 @@
     var label = b.deadline_label || 'آخر موعد للتسليم';
     function tick() {
       var ms = end - new Date();
-      var html;
-      if (ms <= 0) {
-        var cls = 'deadline over';
-        html = '<div class="dl-text"><b>' + esc(label) + '</b><span>' + fmtDeadline(end) + '</span></div>' +
-               '<div class="dl-over">انتهى الموعد</div>';
+      var left = ME ? Math.max(0, ME.total - ME.done) : null;
+      var cls, html;
+      if (ME && ME.total && left === 0) {
+        cls = 'deadline done';
+        html = '<div class="dl-text"><b>أكملت ملفاتك، جزاك الله خيرًا ✓</b><span>' + esc(label) + ': ' + fmtDeadline(end) + '</span></div>';
+      } else if (ms <= 0) {
+        var late = Math.floor(-ms / 864e5);
+        if (ME && left) {
+          cls = 'deadline late';
+          html = '<div class="dl-text"><b>انتهى موعد التسليم ' + (late < 1 ? 'اليوم' : 'منذ ' + nDays(late)) + '، ولم تكتمل ملفاتك بعد.</b>' +
+                 '<span>بقي عليك ' + nFiles(left) + '، ونرجو المبادرة برفعها.</span>' +
+                 '<span class="dl-date">كان الموعد: ' + fmtDeadline(end) + '</span></div>';
+        } else {
+          cls = 'deadline over';
+          html = '<div class="dl-text"><b>' + esc(label) + '</b><span>' + fmtDeadline(end) + '</span></div><div class="dl-over">انتهى الموعد</div>';
+        }
       } else {
         var d = Math.floor(ms / 864e5), hr = Math.floor(ms % 864e5 / 36e5), mi = Math.floor(ms % 36e5 / 6e4);
-        var cls = 'deadline' + (d < 7 ? ' near' : '');
-        html = '<div class="dl-text"><b>' + esc(label) + '</b><span>' + fmtDeadline(end) + '</span></div>' +
-               '<div class="dl-count">' + unit(d, 'يوم') + unit(hr, 'ساعة') + unit(mi, 'دقيقة') + '</div>';
+        cls = 'deadline' + (d < 7 ? ' near' : '');
+        html = '<div class="dl-text"><b>' + esc(label) + '</b><span>' + fmtDeadline(end) + '</span>' +
+               (ME && left ? '<span class="dl-me">بقي عليك ' + nFiles(left) + '</span>' : '') + '</div>' +
+               '<div class="dl-count">' + (d ? unit(d, 'يوم') : '') + unit(hr, 'ساعة') + unit(mi, 'دقيقة') + '</div>';
       }
       box.innerHTML = '<div class="' + cls + '">' + html + '</div>';
     }
@@ -59,5 +76,5 @@
     } catch (e) { /* يبقى النص الافتراضي */ }
   })();
 
-  window.Brand = { drawCountdown: drawCountdown, fmtDeadline: fmtDeadline };
+  window.Brand = { drawCountdown: drawCountdown, fmtDeadline: fmtDeadline, setPersonal: setPersonal };
 })();

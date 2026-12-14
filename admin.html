@@ -8,7 +8,7 @@
 <link rel="icon" href="logo.svg?v=3" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body data-prefix="لوحة الإدارة — " data-fixed-tag="1">
@@ -812,8 +812,8 @@ async function loadFiles() {
       '<div id="exOut"></div></div>') +
     '<div class="card"><div class="slot-head"><h2 style="margin:0">الملفات المرفوعة (' + FILES.length + ')</h2></div>' +
     '<div class="row" style="margin:10px 0"><div><input type="text" id="fq" placeholder="بحث باسم العضو أو المقرر أو الملف..." oninput="drawFiles()"></div>' +
-      '<div style="flex:0 1 220px"><select id="fr" onchange="drawFiles()"><option value="">كل الملفات</option>' +
-        '<option value="pending">بانتظار الاعتماد</option><option value="approved">معتمدة</option><option value="changes">تحتاج تعديلًا</option></select></div></div>' +
+      '</div><input type="hidden" id="fr" value="">' +
+    '<div class="chips" id="frChips"></div>' +
     '<div id="filesList"></div></div>';
   window.LAST_SYNC = last.last_sync;
   drawFiles();
@@ -919,11 +919,23 @@ async function runExport(btn) {
   } catch (e) { out.innerHTML = '<p class="err">' + esc(e.message || 'تعذّر التصدير') + '</p>'; }
   btn.disabled = false;
 }
+// أزرار الفرز حسب المراجعة، وعلى كل زر عدد ملفاته
+const FR_LABELS = [['', 'الكل'], ['approved', 'معتمد'], ['pending', 'بانتظار المراجعة'], ['changes', 'يحتاج تعديلًا']];
+function setFr(v) { $('fr').value = v; drawFiles(); }
+function drawFrChips() {
+  const el = $('frChips'); if (!el) return;
+  const cur = $('fr').value;
+  el.innerHTML = FR_LABELS.map(([v, l]) => {
+    const n = v ? FILES.filter(f => (f.review_status || 'pending') === v).length : FILES.length;
+    return '<button class="chip chip-' + (v || 'all') + (cur === v ? ' on' : '') + '" onclick="setFr(\'' + v + '\')">' + l + ' <b>' + n + '</b></button>';
+  }).join('');
+}
 function drawFiles() {
+  drawFrChips();
   const t = norm($('fq').value).toLowerCase();
   const rf = $('fr') ? $('fr').value : '';
   const list = FILES.filter(f => (!t || [f.file_name, f.doctors && f.doctors.name, f.courses && f.courses.name, f.slots && f.slots.title].join(' ').toLowerCase().includes(t)) &&
-    (!rf || f.review_status === rf));
+    (!rf || (f.review_status || 'pending') === rf));
   if (!list.length) { $('filesList').innerHTML = '<p class="muted">لا توجد ملفات.</p>'; return; }
   const tree = {};
   list.forEach(f => {

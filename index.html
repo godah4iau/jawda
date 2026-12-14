@@ -208,7 +208,7 @@ function render() {
   if (st.platform_title) { $('title').textContent = st.platform_title; document.title = st.platform_title; }
   $('who').textContent = d.doctor.name;
   $('userbar').classList.remove('hidden');
-  $('welcome').textContent = st.welcome_text || '';
+  $('welcome').textContent = (d.term && d.term.name ? d.term.name + (st.welcome_text ? ' — ' : '') : '') + (st.welcome_text || '');
 
   // الملخص
   let total = 0, done = 0;
@@ -224,12 +224,15 @@ function render() {
   });
   const pct = total ? Math.round(done * 100 / total) : 0;
   let html = '';
+  if (d.term && d.term.status === 'closed') {
+    html += '<div class="notice info">أُغلق رفع الملفات في هذا الفصل، وتستطيع عرض ملفاتك وتنزيلها. وإن احتجت تعديل شيء فتواصل مع وحدة الجودة.</div>';
+  }
   if (!d.courses.length) {
-    html = '<div class="notice info">لا توجد مقررات مسجّلة باسمك حتى الآن. إن كان هذا خطأً فتواصل مع وحدة الجودة.</div>';
+    html += '<div class="notice info">لا توجد مقررات مسجّلة باسمك حتى الآن. إن كان هذا خطأً فتواصل مع وحدة الجودة.</div>';
   } else if (done === total) {
-    html = '<div class="notice good"><b>اكتملت ملفاتك المطلوبة كلها.</b> جزاك الله خيرًا على تعاونك.</div>';
+    html += '<div class="notice good"><b>اكتملت ملفاتك المطلوبة كلها.</b> جزاك الله خيرًا على تعاونك.</div>';
   } else {
-    html = '<div class="notice warn"><b>الملفات المطلوبة الناقصة: ' + (total - done) + ' من ' + total + '</b><ul>' +
+    html += '<div class="notice warn"><b>الملفات المطلوبة الناقصة: ' + (total - done) + ' من ' + total + '</b><ul>' +
       missing.map(m => '<li>' + esc(m.course.name) + ': ' + m.miss.map(esc).join('، ') + '</li>').join('') +
       '</ul></div>';
   }

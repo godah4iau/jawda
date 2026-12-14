@@ -237,3 +237,8 @@ tr:hover td { background: #f9faf7; }
 /* نافذة الإقرار */
 .ack-text { background: var(--brand-2); border-radius: 10px; padding: 14px 16px; line-height: 2; margin: 10px 0; }
 .ack-check { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 15px; margin: 8px 0 14px; }
+
+/* اسم «نسق» المرسوم */
+.wordmark { height: 30px; width: auto; vertical-align: -6px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 640px) { .wordmark { height: 26px; } }

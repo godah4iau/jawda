@@ -52,7 +52,7 @@
   <div class="card termbar" id="termBar"></div>
   <nav class="tabs" id="tabs">
     <button data-tab="track" class="active">المتابعة</button>
-    <button data-tab="doctors">الدكاترة</button>
+    <button data-tab="doctors">أعضاء هيئة التدريس</button>
     <button data-tab="courses">المقررات</button>
     <button data-tab="templates">القائمة الافتراضية للملفات</button>
     <button data-tab="files">الملفات المرفوعة</button>
@@ -220,7 +220,7 @@ function drawTermBar() {
           (x.id === CUR_TERM ? ' (الحالي)' : '') + (x.status === 'closed' ? ' (مغلق)' : '') + '</option>').join('') +
       '</select></div>' +
       '<div class="auto" style="padding-top:22px">' +
-        (isCur ? '<span class="badge b-info">يراه الدكاترة الآن</span> ' : '<span class="badge b-opt">أرشيف: لا يراه الدكاترة</span> ') +
+        (isCur ? '<span class="badge b-info">يراه أعضاء هيئة التدريس الآن</span> ' : '<span class="badge b-opt">أرشيف: لا يراه أعضاء هيئة التدريس</span> ') +
         (t.status === 'closed' ? '<span class="badge b-miss">مغلق: لا رفع ولا حذف</span>' : '<span class="badge b-ok">مفتوح</span>') +
       '</div>' +
       (isViewer() ? '' :
@@ -235,13 +235,13 @@ function drawTermBar() {
 function pickTerm(id) { SEL_TERM = id; drawTermBar(); openTab(TAB); }
 async function makeCurrent() {
   const t = termOf(SEL_TERM);
-  if (!confirm('سيصير «' + t.name + '» هو الفصل الذي يراه الدكاترة، ويختفي عنهم الفصل الحالي. هل تريد المتابعة؟')) return;
+  if (!confirm('سيصير «' + t.name + '» هو الفصل الذي يراه أعضاء هيئة التدريس، ويختفي عنهم الفصل الحالي. هل تريد المتابعة؟')) return;
   try { await q(sb.rpc('admin_set_current_term', { p_term: SEL_TERM })); toast('صار «' + t.name + '» الفصل الحالي'); await loadTerms(); openTab(TAB); }
   catch (e) { toast(errMsg(e), 5000); }
 }
 async function toggleTermStatus() {
   const t = termOf(SEL_TERM), closing = t.status !== 'closed';
-  if (!confirm(closing ? 'إغلاق «' + t.name + '»: لا يستطيع الدكاترة بعده رفع ملف فيه ولا حذفه، وتبقى ملفاته محفوظة. هل تريد المتابعة؟'
+  if (!confirm(closing ? 'إغلاق «' + t.name + '»: لا يستطيع أعضاء هيئة التدريس بعده رفع ملف فيه ولا حذفه، وتبقى ملفاته محفوظة. هل تريد المتابعة؟'
                        : 'فتح «' + t.name + '» من جديد للرفع والحذف؟')) return;
   try { await q(sb.from('terms').update({ status: closing ? 'closed' : 'open' }).eq('id', SEL_TERM)); toast(closing ? 'أُغلق الفصل' : 'فُتح الفصل'); await loadTerms(); }
   catch (e) { toast(errMsg(e), 5000); }
@@ -261,7 +261,7 @@ function newTermForm() {
       'نسخة من فصل سابق: مقرراته وأساتذتها ومنسقوها وقائمة ملفاتها، ثم تعدّل ما تغيّر</label>' +
     '<select id="nt_from" style="margin:6px 0 8px">' + TERMS.map(x => '<option value="' + x.id + '"' + (x.id === SEL_TERM ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' +
     '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="radio" name="nt_mode" value="empty"> فارغ: أدخل المقررات من «إدخال جماعي»</label>' +
-    '<p class="muted">لا تُنسخ الملفات المرفوعة، فتبقى في فصلها. والفصل الجديد لا يراه الدكاترة حتى تضغط «اجعله الفصل الحالي».</p>' +
+    '<p class="muted">لا تُنسخ الملفات المرفوعة، فتبقى في فصلها. والفصل الجديد لا يراه أعضاء هيئة التدريس حتى تضغط «اجعله الفصل الحالي».</p>' +
     '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="createTerm(this)">إنشاء</button></div>' +
     '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>');
 }
@@ -323,7 +323,7 @@ async function loadTrack() {
   const seenMap = {}; seen.forEach(d => seenMap[d.id] = d.last_seen_at);
   const revMap = {}; (rev || []).forEach(x => revMap[x.doctor_id + '|' + x.course_id] = x);
   TRACK.forEach(r => { r.last_seen = seenMap[r.doctor_id] || null; r.rev = revMap[r.doctor_id + '|' + r.course_id] || { files: 0, approved: 0, changes: 0, pending: 0 }; });
-  // تجميع لكل دكتور
+  // تجميع لكل عضو
   const byDoc = {};
   TRACK.forEach(r => {
     const d = byDoc[r.doctor_id] || (byDoc[r.doctor_id] = { name: r.doctor_name, section: r.section, total: 0, done: 0 });
@@ -338,7 +338,7 @@ async function loadTrack() {
   $('tab-track').innerHTML =
     '<div class="row" style="margin-bottom:16px">' +
       box('سلّموا كاملًا', n.complete, 'b-ok') + box('سلّموا ناقصًا', n.partial, 'b-part') +
-      box('لم يسلّموا', n.none, 'b-miss') + box('عدد الدكاترة', docs.length, 'b-info') +
+      box('لم يسلّموا', n.none, 'b-miss') + box('عدد أعضاء هيئة التدريس', docs.length, 'b-info') +
     '</div>' +
     '<div class="card"><div class="row">' +
       '<div><label>بحث بالاسم أو المقرر</label><input type="text" id="tq" oninput="drawTrack()"></div>' +
@@ -347,13 +347,13 @@ async function loadTrack() {
       '<div><label>الحالة</label><select id="tt" onchange="drawTrack()"><option value="">الكل</option>' +
         '<option value="complete">كامل</option><option value="partial">ناقص</option><option value="none">لم يسلّم</option></select></div>' +
       '<div class="auto"><button onclick="exportTrack()">تحميل الجدول (يفتح في إكسل)</button></div>' +
-      '<div class="auto"><button class="btn-primary" onclick="openReport()">تقرير للقيادات</button></div>' +
+      '<div class="auto"><button class="btn-primary" onclick="openReport()">تقرير لإدارة الكلية</button></div>' +
     '</div></div>' +
     '<div class="card"><div class="table-wrap" id="trackTable"></div></div>';
   drawTrack();
 }
 // =====================================================
-// تقرير للقيادات (صفحة مستقلة تُطبع أو تُحفظ PDF)
+// تقرير لإدارة الكلية (صفحة مستقلة تُطبع أو تُحفظ PDF)
 // =====================================================
 function openReport() {
   const B = window.BRAND || {};
@@ -471,7 +471,7 @@ function trackFiltered() {
 function drawTrack() {
   const rows = trackFiltered();
   if (!rows.length) { $('trackTable').innerHTML = '<p class="muted">لا توجد نتائج.</p>'; return; }
-  $('trackTable').innerHTML = '<table><thead><tr><th>الدكتور</th><th>القسم</th><th>المقرر</th><th>الإنجاز</th><th>الحالة</th><th>الاعتماد</th><th>الناقص</th><th>آخر رفع</th><th>آخر ظهور</th></tr></thead><tbody>' +
+  $('trackTable').innerHTML = '<table><thead><tr><th>عضو هيئة التدريس</th><th>القسم</th><th>المقرر</th><th>الإنجاز</th><th>الحالة</th><th>الاعتماد</th><th>الناقص</th><th>آخر رفع</th><th>آخر ظهور</th></tr></thead><tbody>' +
     rows.map(r => {
       const p = r.required_total ? Math.round(r.required_done * 100 / r.required_total) : 0;
       const miss = r.missing || [];
@@ -488,7 +488,7 @@ function drawTrack() {
 }
 function exportTrack() {
   const rows = trackFiltered();
-  const head = ['الدكتور', 'القسم', 'البريد', 'المقرر', 'رمز المقرر', 'المطلوب', 'المرفوع', 'الحالة', 'معتمد', 'يحتاج تعديلًا', 'بانتظار الاعتماد', 'الناقص', 'آخر رفع', 'آخر ظهور'];
+  const head = ['عضو هيئة التدريس', 'القسم', 'البريد', 'المقرر', 'رمز المقرر', 'المطلوب', 'المرفوع', 'الحالة', 'معتمد', 'يحتاج تعديلًا', 'بانتظار الاعتماد', 'الناقص', 'آخر رفع', 'آخر ظهور'];
   const lines = [head].concat(rows.map(r => [r.doctor_name, r.section || '', r.email || '', r.course_name, r.course_code || '',
     r.required_total, r.required_done,
     { complete: 'كامل', partial: 'ناقص', none: 'لم يسلّم' }[rowStatus(r)[0]],
@@ -502,7 +502,7 @@ function exportTrack() {
 }
 
 // =====================================================
-// الدكاترة
+// أعضاء هيئة التدريس
 // =====================================================
 async function loadDoctors() {
   await loadCache();
@@ -511,13 +511,13 @@ async function loadDoctors() {
   const noCode = CACHE.doctors.filter(d => d.active && !d.code_created_at).length;
 
   $('tab-doctors').innerHTML =
-    '<div class="card"><h2>إضافة دكتور</h2><div class="row">' +
+    '<div class="card"><h2>إضافة عضو هيئة تدريس</h2><div class="row">' +
       '<div><label>الاسم</label><input type="text" id="dn"></div>' +
       '<div><label>البريد (اختياري)</label><input type="email" id="de" dir="ltr"></div>' +
       '<div><label>القسم</label><input type="text" id="ds" list="secList" placeholder="رجال أو نساء"></div>' +
       '<div class="auto"><button class="btn-primary" onclick="addDoctor()">إضافة</button></div>' +
     '</div><datalist id="secList">' + sections().map(s => '<option>' + esc(s) + '</option>').join('') + '</datalist></div>' +
-    '<div class="card"><div class="slot-head"><h2 style="margin:0">الدكاترة (' + CACHE.doctors.length + ')</h2>' +
+    '<div class="card"><div class="slot-head"><h2 style="margin:0">أعضاء هيئة التدريس (' + CACHE.doctors.length + ')</h2>' +
       (noCode ? '<button onclick="bulkCodes()">إنشاء رموز لمن ليس له رمز (' + noCode + ')</button>' : '') + '</div>' +
       '<div style="margin:10px 0"><input type="text" placeholder="بحث..." oninput="filterRows(this, \'docTable\')"></div>' +
       '<div class="table-wrap"><table id="docTable"><thead><tr><th>الاسم</th><th>القسم</th><th>البريد</th><th>المقررات</th><th>رمز الدخول</th><th>آخر ظهور</th><th>الحالة</th><th></th></tr></thead><tbody>' +
@@ -544,7 +544,7 @@ function filterRows(inp, tableId) {
 }
 async function addDoctor() {
   const name = norm($('dn').value);
-  if (!name) { toast('اكتب اسم الدكتور'); return; }
+  if (!name) { toast('اكتب اسم عضو هيئة التدريس'); return; }
   try {
     await q(sb.from('doctors').insert({ name, email: norm($('de').value) || null, section: norm($('ds').value) || null }));
     toast('تمت الإضافة');
@@ -553,7 +553,7 @@ async function addDoctor() {
 }
 function editDoctor(id) {
   const d = CACHE.doctors.find(x => x.id === id);
-  modal('<h2>تعديل بيانات الدكتور</h2>' +
+  modal('<h2>تعديل بيانات عضو هيئة التدريس</h2>' +
     '<label>الاسم</label><input type="text" id="ed_n" value="' + esc(d.name) + '">' +
     '<label style="margin-top:8px">البريد</label><input type="email" id="ed_e" dir="ltr" value="' + esc(d.email || '') + '">' +
     '<label style="margin-top:8px">القسم</label><input type="text" id="ed_s" list="secList" value="' + esc(d.section || '') + '">' +
@@ -589,16 +589,16 @@ function codeBlock(name, code) {
 }
 async function newCode(id) {
   const d = CACHE.doctors.find(x => x.id === id);
-  if (d.code_created_at && !confirm('لهذا الدكتور رمز من قبل. إنشاء رمز جديد يُبطل الرمز القديم. هل تريد المتابعة؟')) return;
+  if (d.code_created_at && !confirm('لعضو هيئة التدريس هذا رمز من قبل. إنشاء رمز جديد يُبطل الرمز القديم. هل تريد المتابعة؟')) return;
   try {
     const code = await q(sb.rpc('admin_set_doctor_code', { p_doctor_id: id }));
-    modal('<h2>رمز الدخول الجديد</h2><p class="notice warn">يظهر الرمز هذه المرة وحدها، فانسخه وأرسله للدكتور الآن.</p>' +
+    modal('<h2>رمز الدخول الجديد</h2><p class="notice warn">يظهر الرمز هذه المرة وحدها، فانسخه وأرسله لعضو هيئة التدريس الآن.</p>' +
       codeBlock(d.name, code) + '<button onclick="closeModal(); loadDoctors()">تم</button>');
   } catch (e) { toast(errMsg(e), 5000); }
 }
 async function bulkCodes() {
   const list = CACHE.doctors.filter(d => d.active && !d.code_created_at);
-  if (!confirm('سيُنشأ رمز لـ ' + list.length + ' دكتور. هل تريد المتابعة؟')) return;
+  if (!confirm('سيُنشأ رمز لـ ' + list.length + ' من أعضاء هيئة التدريس. هل تريد المتابعة؟')) return;
   modal('<h2>جارٍ إنشاء الرموز...</h2><span class="spinner"></span>');
   const out = [];
   for (const d of list) {
@@ -734,7 +734,7 @@ function slotEditorHtml(rows, table) {
       (s ? '<button class="btn-sm btn-danger" onclick="deleteSlot(this)">حذف</button>' : '') +
       (s && table === 'slot_templates' ? ' <button class="btn-sm" onclick="pushTemplate(\'' + s.id + '\')">أضفها لكل المقررات</button>' : '') +
     '</td></tr>';
-  return '<div class="table-wrap"><table class="slot-editor"><thead><tr><th>الترتيب</th><th>اسم الملف</th><th>توضيح للدكتور</th><th>مطلوب</th><th title="ملف واحد للمقرر يرفعه أحد أساتذته، ويظهر في المقرر الذي له أستاذان فأكثر">مشترك</th><th>ظاهر</th><th></th></tr></thead><tbody>' +
+  return '<div class="table-wrap"><table class="slot-editor"><thead><tr><th>الترتيب</th><th>اسم الملف</th><th>توضيح لعضو هيئة التدريس</th><th>مطلوب</th><th title="ملف واحد للمقرر يرفعه أحد أساتذته، ويظهر في المقرر الذي له أستاذان فأكثر">مشترك</th><th>ظاهر</th><th></th></tr></thead><tbody>' +
     rows.map(r).join('') + r(null) + '</tbody></table></div>' +
     '<p class="muted">السطر الأخير فارغ لإضافة ملف جديد. «مشترك»: ملف واحد للمقرر يرفعه أحد أساتذته، ولا يظهر إلا إذا كان للمقرر أستاذان فأكثر. ' +
     'إخفاء الخانة («ظاهر») يُبقي ملفاتها محفوظة، والحذف لا يجوز إذا كان فيها ملفات.</p>';
@@ -811,7 +811,7 @@ async function loadFiles() {
         '<div class="auto" style="padding-top:22px"><button class="btn-primary" onclick="runExport(this)">ابدأ التصدير</button></div></div>' +
       '<div id="exOut"></div></div>') +
     '<div class="card"><div class="slot-head"><h2 style="margin:0">الملفات المرفوعة (' + FILES.length + ')</h2></div>' +
-    '<div class="row" style="margin:10px 0"><div><input type="text" id="fq" placeholder="بحث باسم الدكتور أو المقرر أو الملف..." oninput="drawFiles()"></div>' +
+    '<div class="row" style="margin:10px 0"><div><input type="text" id="fq" placeholder="بحث باسم العضو أو المقرر أو الملف..." oninput="drawFiles()"></div>' +
       '<div style="flex:0 1 220px"><select id="fr" onchange="drawFiles()"><option value="">كل الملفات</option>' +
         '<option value="pending">بانتظار الاعتماد</option><option value="approved">معتمدة</option><option value="changes">تحتاج تعديلًا</option></select></div></div>' +
     '<div id="filesList"></div></div>';
@@ -999,16 +999,16 @@ async function loadNews() {
       '<label style="margin-top:8px">وصف قصير بجانب الاسم</label><input type="text" id="br_g" value="' + esc(SV.platform_tagline || '') + '">' +
       '<label style="margin-top:8px">الجهة (تظهر تحت الاسم)</label><input type="text" id="br_o" value="' + esc(SV.platform_org || '') + '">' +
       '<div style="margin-top:10px"><button class="btn-primary" onclick="saveBrand()">حفظ</button></div>' +
-      '<p class="muted" style="margin:6px 0 0">يظهر هذا في رأس صفحة الدكاترة ولوحة الإدارة.</p></div>' +
+      '<p class="muted" style="margin:6px 0 0">يظهر هذا في رأس صفحة أعضاء هيئة التدريس ولوحة الإدارة.</p></div>' +
     '<div class="card"><h2>لوحة حالة التسليم</h2>' +
       '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="boardOn" ' + (boardOn ? 'checked' : '') +
-      ' onchange="saveBoardSetting(this)"> إظهار لوحة الحالة للدكاترة</label>' +
-      '<p class="muted" style="margin:6px 0 0">تظهر أسفل صفحة كل دكتور: أسماء الزملاء وحالتهم (سلّم كاملًا، سلّم ناقصًا، لم يسلّم) دون أسماء الملفات.</p></div>' +
+      ' onchange="saveBoardSetting(this)"> إظهار لوحة الحالة لأعضاء هيئة التدريس</label>' +
+      '<p class="muted" style="margin:6px 0 0">تظهر أسفل صفحة كل عضو: أسماء الزملاء وحالتهم (سلّم كاملًا، سلّم ناقصًا، لم يسلّم) دون أسماء الملفات.</p></div>' +
     '<div class="card"><h2>إعلان جديد</h2>' +
       '<label>العنوان</label><input type="text" id="nt">' +
       '<label style="margin-top:8px">النص (اختياري)</label><textarea id="nb" rows="4"></textarea>' +
       '<div style="margin-top:10px"><button class="btn-primary" onclick="addNews()">نشر الإعلان</button></div>' +
-      '<p class="muted" style="margin:6px 0 0">يظهر الإعلان أعلى صفحة كل دكتور، والأحدث أولًا.</p></div>' +
+      '<p class="muted" style="margin:6px 0 0">يظهر الإعلان أعلى صفحة كل عضو، والأحدث أولًا.</p></div>' +
     '<div class="card"><h2>الإعلانات (' + rows.length + ')</h2>' +
       (rows.length ? rows.map(a =>
         '<div class="file" style="align-items:flex-start"><div class="name"><b>' + esc(a.title) + '</b>' +
@@ -1034,8 +1034,8 @@ async function saveBrand() {
 }
 async function saveBoardSetting(cb) {
   try {
-    await q(sb.from('settings').upsert({ key: 'show_public_board', value: cb.checked, description: 'إظهار لوحة حالة التسليم للدكاترة' }));
-    toast(cb.checked ? 'ستظهر لوحة الحالة للدكاترة' : 'أُخفيت لوحة الحالة');
+    await q(sb.from('settings').upsert({ key: 'show_public_board', value: cb.checked, description: 'إظهار لوحة حالة التسليم لأعضاء هيئة التدريس' }));
+    toast(cb.checked ? 'ستظهر لوحة الحالة لأعضاء هيئة التدريس' : 'أُخفيت لوحة الحالة');
   } catch (e) { cb.checked = !cb.checked; toast(errMsg(e), 5000); }
 }
 async function addNews() {
@@ -1104,17 +1104,17 @@ async function loadPagesTab() {
   const S = {}; st.forEach(r => S[r.key] = r.value);
   $('tab-pages').innerHTML =
     '<div class="card"><h2>عدّاد الموعد النهائي</h2>' +
-      '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="dl_on" ' + (S.deadline_show !== false ? 'checked' : '') + '> إظهار العدّاد للدكاترة</label>' +
+      '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="dl_on" ' + (S.deadline_show !== false ? 'checked' : '') + '> إظهار العدّاد لأعضاء هيئة التدريس</label>' +
       '<div class="row" style="margin-top:8px">' +
         '<div><label>آخر موعد (اختر اليوم من التقويم)</label><input type="date" id="dl_date" value="' + esc(S.deadline || '') + '" oninput="dlPreview()"></div>' +
         '<div><label>عنوان العدّاد</label><input type="text" id="dl_label" value="' + esc(S.deadline_label || '') + '"></div>' +
       '</div>' +
       '<p class="muted" id="dl_prev" style="margin:6px 0 0"></p>' +
-      '<p class="muted" style="margin:4px 0 0">ينتهي العدّ آخر ذلك اليوم، ويظهر في أعلى الصفحة الرئيسية وصفحة كل دكتور، ويصير أحمر في الأسبوع الأخير.</p>' +
+      '<p class="muted" style="margin:4px 0 0">ينتهي العدّ آخر ذلك اليوم، ويظهر في أعلى الصفحة الرئيسية وصفحة كل عضو، ويصير أحمر في الأسبوع الأخير.</p>' +
       '<div style="margin-top:10px"><button class="btn-primary" onclick="saveDeadline(this)">حفظ</button></div></div>' +
     '<div class="card"><div class="slot-head"><h2 style="margin:0">الصفحات الإضافية (' + pages.length + ')</h2>' +
       '<button onclick="editPage()">صفحة جديدة</button></div>' +
-      '<p class="muted">تظهر للدكاترة أسفل الإعلانات، والمخفية لا يرونها. ولإرفاق ملف: ارفعه في درايف، واجعل مشاركته «أي شخص لديه الرابط»، ثم الصق رابطه هنا.</p>' +
+      '<p class="muted">تظهر لأعضاء هيئة التدريس أسفل الإعلانات، والمخفية لا يرونها. ولإرفاق ملف: ارفعه في درايف، واجعل مشاركته «أي شخص لديه الرابط»، ثم الصق رابطه هنا.</p>' +
       (pages.length ? pages.map(p =>
         '<div class="file" style="align-items:flex-start"><div class="name"><b>' + esc(p.title) + '</b>' +
           '<div class="muted">' + (p.body ? 'فيها نص' : 'بلا نص') + ' · ' + (p.links || []).length + ' ملف</div></div>' +
@@ -1150,7 +1150,7 @@ function editPage(id) {
     '<textarea id="pg_l" rows="4" dir="auto" placeholder="نموذج توصيف المقرر | https://drive.google.com/...">' +
       esc((p.links || []).map(l => l.name + ' | ' + l.url).join('\n')) + '</textarea>' +
     '<div class="row" style="margin-top:8px"><div style="flex:0 0 120px"><label>الترتيب</label><input type="number" id="pg_s" value="' + (p.sort || 0) + '"></div>' +
-      '<div class="auto" style="padding-top:22px"><label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="pg_a" ' + (p.active ? 'checked' : '') + '> ظاهرة للدكاترة</label></div></div>' +
+      '<div class="auto" style="padding-top:22px"><label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="pg_a" ' + (p.active ? 'checked' : '') + '> ظاهرة لأعضاء هيئة التدريس</label></div></div>' +
     '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="savePage(\'' + (id || '') + '\')">حفظ</button></div>' +
     '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>', true);
 }
@@ -1192,13 +1192,13 @@ async function loadMail() {
         '<div><label>يوم الإرسال (الساعة 9 صباحًا)</label><select id="m_day">' +
           DAYS.map((d, i) => '<option value="' + i + '"' + (Number(MAILSET.reminder_weekday || 0) === i ? ' selected' : '') + '>' + d + '</option>').join('') + '</select></div>' +
         '<div><label>اسم المرسل</label><input type="text" id="m_name" value="' + v('reminder_sender_name') + '"></div>' +
-        '<div><label>بريد الرد (تصل إليه ردود الدكاترة)</label><input type="email" id="m_reply" dir="ltr" value="' + v('reminder_reply_to') + '" placeholder="quality@iau.edu.sa"></div>' +
+        '<div><label>بريد الرد (تصل إليه ردود أعضاء هيئة التدريس)</label><input type="email" id="m_reply" dir="ltr" value="' + v('reminder_reply_to') + '" placeholder="quality@iau.edu.sa"></div>' +
       '</div>' +
       '<label style="margin-top:8px">عنوان الرسالة</label><input type="text" id="m_subj" value="' + v('reminder_subject') + '">' +
       '<label style="margin-top:8px">أول الرسالة (بعد التحية)</label><textarea id="m_intro" rows="3">' + v('reminder_intro') + '</textarea>' +
       '<label style="margin-top:8px">آخر الرسالة (التوقيع)</label><textarea id="m_sign" rows="3">' + v('reminder_signature') + '</textarea>' +
       '<label style="margin-top:8px">رابط المنصة في الرسالة</label><input type="text" id="m_url" dir="ltr" value="' + v('portal_url') + '">' +
-      '<p class="muted" style="margin:6px 0 0">تبدأ الرسالة بتحية الدكتور باسمه، ثم «أول الرسالة»، ثم الملفات الناقصة في كل مقرر، ثم رابط المنصة، ثم التوقيع. ' +
+      '<p class="muted" style="margin:6px 0 0">تبدأ الرسالة بتحية العضو باسمه، ثم «أول الرسالة»، ثم الملفات الناقصة في كل مقرر، ثم رابط المنصة، ثم التوقيع. ' +
         'وتُرسل من حساب جوجل الخاص بالمنصة، ويصل الرد إلى «بريد الرد».</p>' +
       '<div style="margin-top:12px"><button class="btn-primary" onclick="saveMail(this)">حفظ الإعدادات</button></div>' +
     '</div>' +
@@ -1264,7 +1264,7 @@ async function testMail(btn) {
 }
 async function sendMailNow(btn) {
   const n = MAILPREV ? MAILPREV.targets.filter(t => t.email).length : 0;
-  if (!confirm('سيُرسل التذكير الآن إلى ' + n + ' من الدكاترة. هل تريد المتابعة؟')) return;
+  if (!confirm('سيُرسل التذكير الآن إلى ' + n + ' من أعضاء هيئة التدريس. هل تريد المتابعة؟')) return;
   btn.disabled = true; btn.textContent = 'جارٍ الإرسال...';
   try {
     const r = await scriptCall({ action: 'admin_reminder_send', token: SESSION.access_token });
@@ -1280,11 +1280,11 @@ async function sendMailNow(btn) {
 // =====================================================
 let IMPORT_ROWS = [];
 async function loadImport() {
-  $('tab-import').innerHTML = '<div class="card"><h2>إدخال الدكاترة والمقررات دفعة واحدة</h2>' +
+  $('tab-import').innerHTML = '<div class="card"><h2>إدخال أعضاء هيئة التدريس والمقررات دفعة واحدة</h2>' +
     '<p class="notice info">تُدخل المقررات في فصل: <b>' + esc(termOf(SEL_TERM).name || '') + '</b>. ولإدخالها في فصل آخر اختره من أعلى الصفحة.</p>' +
-    '<p>جهّز في إكسل جدولًا بهذه الأعمدة بالترتيب، كل سطر فيه دكتور ومقرر واحد:</p>' +
-    '<div class="table-wrap"><table><thead><tr><th>اسم الدكتور</th><th>البريد</th><th>القسم (رجال/نساء)</th><th>اسم المقرر</th><th>رمز المقرر</th></tr></thead></table></div>' +
-    '<p class="muted">إن درّس الدكتور ثلاثة مقررات فله ثلاثة أسطر. وإن درّس المقررَ أستاذٌ وأستاذة فاكتب لكل واحد سطرًا بالرمز نفسه، فيصيران أستاذَي مقرر واحد. ' +
+    '<p>جهّز في إكسل جدولًا بهذه الأعمدة بالترتيب، كل سطر فيه عضو ومقرر واحد:</p>' +
+    '<div class="table-wrap"><table><thead><tr><th>اسم عضو هيئة التدريس</th><th>البريد</th><th>القسم (رجال/نساء)</th><th>اسم المقرر</th><th>رمز المقرر</th></tr></thead></table></div>' +
+    '<p class="muted">إن درّس العضو ثلاثة مقررات فله ثلاثة أسطر. وإن درّس المقررَ أستاذٌ وأستاذة فاكتب لكل واحد سطرًا بالرمز نفسه، فيصيران أستاذَي مقرر واحد. ' +
     'حدّد الجدول في إكسل وانسخه، ثم الصقه هنا. ولا يتكرر شيء موجود من قبل.</p>' +
     '<textarea id="imp" rows="10" placeholder="الصق هنا..."></textarea>' +
     '<div class="row" style="margin-top:10px"><div class="auto"><button onclick="previewImport()">معاينة</button></div></div>' +
@@ -1297,7 +1297,7 @@ function previewImport() {
     .filter(r => r.name);
   if (!IMPORT_ROWS.length) { $('impPreview').innerHTML = '<p class="err">لم أجد بيانات. تأكد أنك نسخت الجدول من إكسل.</p>'; return; }
   $('impPreview').innerHTML = '<p><b>' + IMPORT_ROWS.length + ' سطر.</b> تأكد أن الأعمدة في أماكنها، ثم اضغط «إدخال».</p>' +
-    '<div class="table-wrap"><table><thead><tr><th>الدكتور</th><th>البريد</th><th>القسم</th><th>المقرر</th><th>الرمز</th></tr></thead><tbody>' +
+    '<div class="table-wrap"><table><thead><tr><th>عضو هيئة التدريس</th><th>البريد</th><th>القسم</th><th>المقرر</th><th>الرمز</th></tr></thead><tbody>' +
     IMPORT_ROWS.slice(0, 200).map(r => '<tr><td>' + esc(r.name) + '</td><td dir="ltr" style="text-align:right">' + esc(r.email) + '</td><td>' + esc(r.section) +
       '</td><td>' + esc(r.course) + '</td><td dir="ltr" style="text-align:right">' + esc(r.code) + '</td></tr>').join('') +
     '</tbody></table></div><button class="btn-primary" style="margin-top:10px" onclick="runImport(this)">إدخال</button>';
@@ -1326,8 +1326,8 @@ async function runImport(btn) {
       const key = c.id + '|' + d.id;
       if (!links.has(key)) { await q(sb.from('course_doctors').insert({ course_id: c.id, doctor_id: d.id })); links.add(key); nl++; }
     }
-    $('impPreview').innerHTML = '<div class="notice good">تم الإدخال: ' + nd + ' دكتور جديد، و' + nc + ' مقرر جديد، و' + nl + ' ربط بين دكتور ومقرر.<br>' +
-      'الخطوة التالية: من تبويب «الدكاترة» اضغط «إنشاء رموز لمن ليس له رمز».</div>';
+    $('impPreview').innerHTML = '<div class="notice good">تم الإدخال: ' + nd + ' عضو جديد، و' + nc + ' مقرر جديد، و' + nl + ' ربط بين عضو ومقرر.<br>' +
+      'الخطوة التالية: من تبويب «أعضاء هيئة التدريس» اضغط «إنشاء رموز لمن ليس له رمز».</div>';
   } catch (e) {
     btn.disabled = false; btn.textContent = 'إدخال';
     toast(errMsg(e), 6000);

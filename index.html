@@ -254,13 +254,23 @@ function render() {
   });
   const pct = total ? Math.round(done * 100 / total) : 0;
   let html = '';
+  const fix = [];
+  d.courses.forEach(c => c.slots.forEach(s => (s.files || []).forEach(f => {
+    if (f.mine && f.review_status === 'changes') fix.push({ c, s, f });
+  })));
+  if (fix.length) {
+    html += '<div class="notice bad"><b>ملفات تحتاج تعديلًا (' + fix.length + ')</b><ul>' +
+      fix.map(x => '<li>' + esc(x.c.name) + ' — ' + esc(x.s.title) + ': ' + esc(x.f.review_note || '') + '</li>').join('') +
+      '</ul><div class="muted">عدّل الملف ثم اضغط «استبدال» عنده، فيعود إلى المراجعة.</div></div>';
+  }
   if (d.term && d.term.status === 'closed') {
     html += '<div class="notice info">أُغلق رفع الملفات في هذا الفصل، وتستطيع عرض ملفاتك وتنزيلها. وإن احتجت تعديل شيء فتواصل مع وحدة الجودة.</div>';
   }
   if (!d.courses.length) {
     html += '<div class="notice info">لا توجد مقررات مسجّلة باسمك حتى الآن. إن كان هذا خطأً فتواصل مع وحدة الجودة.</div>';
   } else if (done === total) {
-    html += '<div class="notice good"><b>اكتملت ملفاتك المطلوبة كلها.</b> جزاك الله خيرًا على تعاونك.</div>';
+    html += fix.length ? '<div class="notice info"><b>رفعت ملفاتك المطلوبة كلها،</b> وبقي تعديل ما طُلب أعلاه.</div>'
+                     : '<div class="notice good"><b>اكتملت ملفاتك المطلوبة كلها.</b> جزاك الله خيرًا على تعاونك.</div>';
   } else {
     html += '<div class="notice warn"><b>الملفات المطلوبة الناقصة: ' + (total - done) + ' من ' + total + '</b><ul>' +
       missing.map(m => '<li>' + esc(m.course.name) + ': ' + m.miss.map(esc).join('، ') + '</li>').join('') +
@@ -343,11 +353,12 @@ function renderSlot(s, accept) {
     '<div class="file">' +
       '<span class="name">📄 ' + esc(f.file_name) + '</span>' +
       '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) +
-        (f.mine ? '' : ' · رفعه: ' + esc(f.uploader || '')) + '</span>' +
+        (f.mine ? '' : ' · رفعه: ' + esc(f.uploader || '')) + '</span>' + reviewBadge(f) +
       '<button class="btn-sm" onclick="viewFile(\'' + f.id + '\')">عرض</button>' +
       '<button class="btn-sm" onclick="downloadFile(\'' + f.id + '\', this)">تنزيل</button>' +
       (f.mine ? '<button class="btn-sm" onclick="pickFile(\'' + s.id + '\', \'' + f.id + '\')">استبدال</button>' +
                 '<button class="btn-sm btn-danger" onclick="deleteFile(\'' + f.id + '\', this)">حذف</button>' : '') +
+      reviewNote(f) +
     '</div>').join('');
   const isBusy = !!busy[s.id];
   return '<div class="slot" id="slot-' + s.id + '">' +
@@ -370,7 +381,7 @@ function renderTeam(c) {
   const team = c.team || [];
   if (!team.length) return '';
   return '<details class="team" open><summary><b>ملفات أساتذة المقرر (' + team.length + ')</b> ' +
-    '<span class="muted">اطّلع عليها واختر منها ما تضعه في الملف الموحد.</span></summary>' +
+    '<span class="muted">اطّلع عليها واعتمدها، أو اطلب تعديلها بملاحظة يراها صاحبها. واختر منها ما تضعه في الملف الموحد.</span></summary>' +
     team.map(t => {
       const done = t.req_count && t.done_count >= t.req_count;
       return '<div class="team-member"><div class="slot-head"><div><b>' + esc(t.name) + '</b>' +
@@ -378,12 +389,43 @@ function renderTeam(c) {
         '<span class="badge ' + (done ? 'b-ok' : t.done_count ? 'b-part' : 'b-miss') + '">' + t.done_count + ' من ' + t.req_count + '</span></div>' +
         (t.files.length ? t.files.map(f =>
           '<div class="file"><span class="name"><b>' + esc(f.slot_title) + ':</b> ' + esc(f.file_name) + '</span>' +
-          '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' +
+          '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' + reviewBadge(f) +
           '<button class="btn-sm" onclick="viewFile(\'' + f.id + '\')">عرض</button>' +
-          '<button class="btn-sm" onclick="downloadFile(\'' + f.id + '\', this)">تنزيل</button></div>').join('')
+          '<button class="btn-sm" onclick="downloadFile(\'' + f.id + '\', this)">تنزيل</button>' +
+          (f.review_status !== 'approved' ? '<button class="btn-sm btn-ok" onclick="reviewFile(\'' + f.id + '\', \'approved\', this)">اعتماد</button>' : '') +
+          (f.review_status !== 'changes' ? '<button class="btn-sm" onclick="reviewFile(\'' + f.id + '\', \'changes\', this)">يحتاج تعديلًا</button>' : '') +
+          (f.review_status !== 'pending' ? '<button class="btn-sm" onclick="reviewFile(\'' + f.id + '\', \'pending\', this)">تراجع</button>' : '') +
+          reviewNote(f) + '</div>').join('')
         : '<div class="muted" style="margin-top:6px">لم يرفع شيئًا بعد.</div>') +
       '</div>';
     }).join('') + '</details>';
+}
+
+// ---------- الاعتماد ----------
+const REVIEW = {
+  approved: '<span class="badge b-ok">معتمد ✓</span>',
+  changes: '<span class="badge b-miss">يحتاج تعديلًا</span>',
+  pending: '<span class="badge b-opt">بانتظار الاعتماد</span>'
+};
+function reviewBadge(f) { return REVIEW[f.review_status] || ''; }
+function reviewNote(f) {
+  if (f.review_status !== 'changes' || !f.review_note) return '';
+  return '<div class="review-note"><b>المطلوب' + (f.reviewed_by ? ' (' + esc(f.reviewed_by) + ')' : '') + ':</b> ' + esc(f.review_note) + '</div>';
+}
+async function reviewFile(id, status, btn) {
+  let note = null;
+  if (status === 'changes') {
+    note = prompt('اكتب ما يحتاج تعديله في هذا الملف، ويراه صاحبه في صفحته:');
+    if (note === null) return;
+    if (!note.trim()) { toast('اكتب المطلوب تعديله.'); return; }
+  }
+  btn.disabled = true;
+  try {
+    const r = await rpc('review_upload', { p_code: CODE, p_upload_id: id, p_status: status, p_note: note });
+    if (!r || !r.ok) throw new UserError((r && r.error) || 'تعذّر الحفظ.');
+    await refresh();
+    toast(status === 'approved' ? 'اعتُمد الملف' : status === 'changes' ? 'أُرسلت الملاحظة' : 'أُلغي الاعتماد');
+  } catch (e) { btn.disabled = false; toast(e.message || NET_ERR, 5000); }
 }
 
 // ---------- الرفع ----------

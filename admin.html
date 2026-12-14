@@ -18,7 +18,7 @@
     <img src="logo-light.svg?v=1" alt="">
     <div class="names">
       <h1><span id="title">نسق</span><span class="iau-sub">IAU</span> <span class="tag" id="tag">لوحة الإدارة</span></h1>
-      <div class="org" id="org">لجنة الجودة · قسم الشريعة · كلية الشريعة والقانون · جامعة الإمام عبدالرحمن بن فيصل</div>
+      <div class="org" id="org">لجنة الجودة بقسم الشريعة</div>
     </div>
   </div>
   <div class="top-end">
@@ -89,6 +89,7 @@ let TAB = 'track';
 let CACHE = { doctors: [], courses: [], links: [] };
 
 // ---------- أدوات ----------
+function sec(s) { return ({'رجال':'شطر الطلاب','نساء':'شطر الطالبات'})[s] || s || ''; }
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
@@ -343,7 +344,7 @@ async function loadTrack() {
     '<div class="card"><div class="row">' +
       '<div><label>بحث بالاسم أو المقرر</label><input type="text" id="tq" oninput="drawTrack()"></div>' +
       '<div><label>القسم</label><select id="ts" onchange="drawTrack()"><option value="">الكل</option>' +
-        secs.map(s => '<option>' + esc(s) + '</option>').join('') + '</select></div>' +
+        secs.map(s => '<option value="' + esc(s) + '">' + esc(sec(s)) + '</option>').join('') + '</select></div>' +
       '<div><label>الحالة</label><select id="tt" onchange="drawTrack()"><option value="">الكل</option>' +
         '<option value="complete">كامل</option><option value="partial">ناقص</option><option value="none">لم يسلّم</option></select></div>' +
       '<div class="auto"><button onclick="exportTrack()">تحميل الجدول (يفتح في إكسل)</button></div>' +
@@ -429,13 +430,13 @@ function openReport() {
   '<div class="dist">' + [['complete', '#1e8e5a'], ['partial', '#e9a23b'], ['none', '#c53030']].map(([k, c]) =>
     n[k] ? '<div style="background:' + c + ';width:' + (n[k] * 100 / dl.length) + '%">' + n[k] + '</div>' : '').join('') + '</div>' +
   '<div class="legend"><span><i style="background:#1e8e5a"></i>أكمل (' + n.complete + ')</span><span><i style="background:#e9a23b"></i>ناقص (' + n.partial + ')</span><span><i style="background:#c53030"></i>لم يسلّم (' + n.none + ')</span></div>' +
-  '<h2>بحسب القسم</h2><div class="secs">' + Object.keys(secs).map(k => { const s = secs[k], p = pct(s.done, s.total);
-    return '<div class="sec"><b>' + e(k) + '</b> <span style="color:#64748b">(' + s.docs.size + ' أستاذ)</span><div style="display:flex;gap:8px;align-items:center"><div style="flex:1">' + bar(p) + '</div><b>' + p + '%</b></div></div>'; }).join('') + '</div>' +
+  '<h2>بحسب الشطر</h2><div class="secs">' + Object.keys(secs).map(k => { const s = secs[k], p = pct(s.done, s.total);
+    return '<div class="sec"><b>' + e(sec(k)) + '</b> <span style="color:#64748b">(' + s.docs.size + ' أستاذ)</span><div style="display:flex;gap:8px;align-items:center"><div style="flex:1">' + bar(p) + '</div><b>' + p + '%</b></div></div>'; }).join('') + '</div>' +
   '<h2>المقررات (' + cl.length + ')</h2><table><thead><tr><th>المقرر</th><th>الأساتذة</th><th>نسبة الرفع</th><th></th><th>معتمد</th><th>تعديل</th></tr></thead><tbody>' +
     cl.map(c => { const p = pct(c.done, c.total); return '<tr><td>' + e(c.name) + (c.code ? ' <span style="color:#64748b">(' + e(c.code) + ')</span>' : '') + '</td><td class="n">' + c.teachers + '</td>' +
       '<td style="width:30%">' + bar(p) + '</td><td class="n"><b>' + p + '%</b></td><td class="n">' + c.appr + '</td><td class="n">' + (c.chg || '—') + '</td></tr>'; }).join('') + '</tbody></table>' +
   (late.length ? '<h2>أساتذة لم يكملوا (' + late.length + ')</h2><table><thead><tr><th>الأستاذ</th><th>القسم</th><th>المقررات</th><th>المرفوع</th><th></th></tr></thead><tbody>' +
-    late.map(d => { const p = pct(d.done, d.total); return '<tr><td>' + e(d.name) + '</td><td class="n">' + e(d.section) + '</td><td>' + e(d.courses.join('، ')) + '</td>' +
+    late.map(d => { const p = pct(d.done, d.total); return '<tr><td>' + e(d.name) + '</td><td class="n">' + e(sec(d.section)) + '</td><td>' + e(d.courses.join('، ')) + '</td>' +
       '<td class="n">' + d.done + ' من ' + d.total + '</td><td style="width:22%">' + bar(p) + '</td></tr>'; }).join('') + '</tbody></table>' : '<h2>اكتملت ملفات جميع الأساتذة</h2>') +
   '<footer><span>أُعدّ من منصة ' + e(B.platform_title || 'نسق') + ' — ' + e(B.platform_org || '') + '</span><span>' + e(now.toLocaleDateString('en-GB')) + '</span></footer>' +
   '</div></body></html>';
@@ -475,7 +476,7 @@ function drawTrack() {
     rows.map(r => {
       const p = r.required_total ? Math.round(r.required_done * 100 / r.required_total) : 0;
       const miss = r.missing || [];
-      return '<tr><td>' + esc(r.doctor_name) + '</td><td>' + esc(r.section || '') + '</td>' +
+      return '<tr><td>' + esc(r.doctor_name) + '</td><td>' + esc(sec(r.section)) + '</td>' +
         '<td>' + esc(r.course_name) + (r.course_code ? ' <span class="muted">(' + esc(r.course_code) + ')</span>' : '') + '</td>' +
         '<td style="min-width:110px">' + r.required_done + ' / ' + r.required_total +
           '<div class="progress"><div style="width:' + p + '%"></div></div></td>' +
@@ -514,7 +515,7 @@ async function loadDoctors() {
     '<div class="card"><h2>إضافة عضو هيئة تدريس</h2><div class="row">' +
       '<div><label>الاسم</label><input type="text" id="dn"></div>' +
       '<div><label>البريد (اختياري)</label><input type="email" id="de" dir="ltr"></div>' +
-      '<div><label>القسم</label><input type="text" id="ds" list="secList" placeholder="رجال أو نساء"></div>' +
+      '<div><label>القسم</label><input type="text" id="ds" list="secList" placeholder="رجال (شطر الطلاب) أو نساء (شطر الطالبات)"></div>' +
       '<div class="auto"><button class="btn-primary" onclick="addDoctor()">إضافة</button></div>' +
     '</div><datalist id="secList">' + sections().map(s => '<option>' + esc(s) + '</option>').join('') + '</datalist></div>' +
     '<div class="card"><div class="slot-head"><h2 style="margin:0">أعضاء هيئة التدريس (' + CACHE.doctors.length + ')</h2>' +
@@ -523,7 +524,7 @@ async function loadDoctors() {
       '<div class="table-wrap"><table id="docTable"><thead><tr><th>الاسم</th><th>القسم</th><th>البريد</th><th>المقررات</th><th>رمز الدخول</th><th>آخر ظهور</th><th>الحالة</th><th></th></tr></thead><tbody>' +
       CACHE.doctors.map(d => {
         const cs = coursesOf(d.id);
-        return '<tr><td>' + esc(d.name) + '</td><td>' + esc(d.section || '') + '</td><td dir="ltr" style="text-align:right">' + esc(d.email || '') + '</td>' +
+        return '<tr><td>' + esc(d.name) + '</td><td>' + esc(sec(d.section)) + '</td><td dir="ltr" style="text-align:right">' + esc(d.email || '') + '</td>' +
           '<td>' + (cs.length ? cs.map(c => esc(c.name)).join('، ') : '<span class="muted">لا شيء</span>') + '</td>' +
           '<td>' + (d.code_created_at ? '<span class="badge b-ok">موجود</span> <span class="muted">' + fmtDate(d.code_created_at) + '</span>' : '<span class="badge b-miss">لا يوجد</span>') + '</td>' +
           '<td style="white-space:nowrap">' + fmtSeen(d.last_seen_at) + '</td>' +
@@ -636,7 +637,7 @@ async function loadCourses() {
         const ts = teachers(c.id);
         const sc = slots.filter(s => s.course_id === c.id && s.active).length;
         return '<tr><td>' + esc(c.name) + '</td><td dir="ltr" style="text-align:right">' + esc(c.code || '') + '</td>' +
-          '<td>' + (ts.length ? ts.map(t => esc(t.name) + (t.section ? ' <span class="muted">(' + esc(t.section) + ')</span>' : '')).join('<br>') : '<span class="badge b-miss">لا أحد</span>') + '</td>' +
+          '<td>' + (ts.length ? ts.map(t => esc(t.name) + (t.section ? ' <span class="muted">(' + esc(sec(t.section)) + ')</span>' : '')).join('<br>') : '<span class="badge b-miss">لا أحد</span>') + '</td>' +
           '<td>' + (function () { const co = CACHE.doctors.find(d => d.id === c.coordinator_id);
               return co ? esc(co.name) : (ts.length > 1 ? '<span class="badge b-miss">لم يُحدَّد</span>' : '<span class="muted">—</span>'); })() + '</td>' +
           '<td>' + sc + ' خانة</td>' +
@@ -685,7 +686,7 @@ function assignTeachers(courseId) {
   CACHE.doctors.forEach(d => { (groups[d.section || 'بدون قسم'] = groups[d.section || 'بدون قسم'] || []).push(d); });
   modal('<h2>أساتذة مقرر «' + esc(c.name) + '»</h2>' +
     '<input type="text" placeholder="بحث..." oninput="document.querySelectorAll(\'.tchk\').forEach(l=>l.style.display=l.textContent.includes(this.value.trim())?\'\':\'none\')">' +
-    Object.keys(groups).map(g => '<h3 style="margin-top:12px">' + esc(g) + '</h3>' +
+    Object.keys(groups).map(g => '<h3 style="margin-top:12px">' + esc(sec(g)) + '</h3>' +
       groups[g].map(d => '<label class="tchk" style="display:flex; gap:8px; align-items:center; color:var(--ink)">' +
         '<input type="checkbox" value="' + d.id + '" ' + (on.has(d.id) ? 'checked' : '') + '> ' + esc(d.name) +
         (d.active ? '' : ' <span class="badge b-opt">موقوف</span>') + '</label>').join('')).join('') +
@@ -1295,7 +1296,7 @@ async function loadImport() {
   $('tab-import').innerHTML = '<div class="card"><h2>إدخال أعضاء هيئة التدريس والمقررات دفعة واحدة</h2>' +
     '<p class="notice info">تُدخل المقررات في فصل: <b>' + esc(termOf(SEL_TERM).name || '') + '</b>. ولإدخالها في فصل آخر اختره من أعلى الصفحة.</p>' +
     '<p>جهّز في إكسل جدولًا بهذه الأعمدة بالترتيب، كل سطر فيه عضو ومقرر واحد:</p>' +
-    '<div class="table-wrap"><table><thead><tr><th>اسم عضو هيئة التدريس</th><th>البريد</th><th>القسم (رجال/نساء)</th><th>اسم المقرر</th><th>رمز المقرر</th></tr></thead></table></div>' +
+    '<div class="table-wrap"><table><thead><tr><th>اسم عضو هيئة التدريس</th><th>البريد</th><th>الشطر (رجال/نساء)</th><th>اسم المقرر</th><th>رمز المقرر</th></tr></thead></table></div>' +
     '<p class="muted">إن درّس العضو ثلاثة مقررات فله ثلاثة أسطر. وإن درّس المقررَ أستاذٌ وأستاذة فاكتب لكل واحد سطرًا بالرمز نفسه، فيصيران أستاذَي مقرر واحد. ' +
     'حدّد الجدول في إكسل وانسخه، ثم الصقه هنا. ولا يتكرر شيء موجود من قبل.</p>' +
     '<textarea id="imp" rows="10" placeholder="الصق هنا..."></textarea>' +

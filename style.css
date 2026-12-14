@@ -242,3 +242,8 @@ tr:hover td { background: #f9faf7; }
 .wordmark { height: 30px; width: auto; vertical-align: -6px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 640px) { .wordmark { height: 26px; } }
+
+/* «نسق | IAU» واللون الذهبي للاعتماد */
+.topbar h1 #title { font-weight: 600; }
+.iau-sub { font-size: 14px; font-weight: 400; letter-spacing: 2px; color: #cfe0d5; border-inline-start: 1px solid rgba(255,255,255,.4); padding-inline-start: 9px; margin-inline-start: 9px; vertical-align: 3px; }
+.badge.b-gold { background: #f6efdd; color: #8a6a28; }

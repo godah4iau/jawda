@@ -7,7 +7,7 @@
 <link rel="icon" href="logo.svg?v=4" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 
@@ -54,8 +54,8 @@
 <!-- صفحة الدكتور -->
 <main id="appView" class="wrap hidden">
   <div id="welcome" class="muted" style="margin-bottom:12px"></div>
-  <div id="summary"></div>
   <div id="announcements"></div>
+  <div id="summary"></div>
   <div id="pages"></div>
   <div id="courses"></div>
   <div id="boardWrap"></div>
@@ -285,9 +285,7 @@ function render() {
   $('summary').innerHTML = coordTasks(d) + html;
 
   // الإعلانات
-  $('announcements').innerHTML = (d.announcements || []).map(a =>
-    '<div class="notice info"><b>' + esc(a.title) + '</b>' + (a.body ? '<div style="white-space:pre-line">' + esc(a.body) + '</div>' : '') + '</div>'
-  ).join('');
+  drawAnn(d.announcements || []);
 
   // المقررات
   const accept = (st.allowed_extensions || []).map(e => '.' + e).join(',');
@@ -462,6 +460,29 @@ function askAck(text) {
     bg.querySelector('#ackOk').onclick = () => done(true);
     bg.querySelector('#ackNo').onclick = () => done(false);
   });
+}
+
+// ---------- الإعلانات ----------
+// الإعلان الذي لم يُطوَ بعد يظهر مفتوحًا عليه «جديد»، ومتى طواه الأستاذ حُفظ ذلك على جهازه
+function annSeen() { try { return JSON.parse(load('ann_seen') || '[]'); } catch (e) { return []; } }
+function drawAnn(list) {
+  const seen = annSeen();
+  $('announcements').innerHTML = list.map(a => {
+    const isNew = seen.indexOf(a.id) === -1;
+    return '<details class="ann' + (isNew ? ' new' : '') + '" data-id="' + esc(a.id) + '"' + (isNew ? ' open' : '') + '>' +
+      '<summary><span class="ann-ic">📢</span><b>' + esc(a.title) + '</b>' +
+        (isNew ? ' <span class="badge b-gold">جديد</span>' : '') +
+        '<span class="ann-date">' + fmtDate(a.created_at) + '</span></summary>' +
+      (a.body ? '<div class="ann-body">' + esc(a.body) + '</div>' : '') +
+    '</details>';
+  }).join('');
+  $('announcements').querySelectorAll('details.ann').forEach(el => el.addEventListener('toggle', () => {
+    if (el.open) return;
+    const ids = annSeen();
+    if (ids.indexOf(el.dataset.id) === -1) { ids.push(el.dataset.id); store('ann_seen', JSON.stringify(ids.slice(-200))); }
+    el.classList.remove('new');
+    const b = el.querySelector('.b-gold'); if (b) b.remove();
+  }));
 }
 
 // ---------- مهام المنسق ----------

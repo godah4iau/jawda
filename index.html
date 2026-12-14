@@ -28,6 +28,7 @@
   </div>
   </div>
 </header>
+<div id="deadlineBar"></div>
 
 <!-- شاشة الدخول -->
 <section id="loginView" class="wrap hidden">
@@ -55,12 +56,13 @@
   <div id="welcome" class="muted" style="margin-bottom:12px"></div>
   <div id="summary"></div>
   <div id="announcements"></div>
+  <div id="pages"></div>
   <div id="courses"></div>
   <div id="boardWrap"></div>
 </main>
 
 <script src="config.js?v=2"></script>
-<script src="brand.js?v=1"></script>
+<script src="brand.js?v=2"></script>
 <script src="viewer.js?v=3"></script>
 <script>
 'use strict';
@@ -165,6 +167,7 @@ async function login(code, remember) {
   if (remember) store('course_files_code', code);
   render();
   show('appView');
+  loadPages();
   return true;
 }
 
@@ -207,6 +210,23 @@ async function refresh(manual) {
   } catch (e) {
     toast(e.message || NET_ERR);
   }
+}
+
+// ---------- الصفحات الإضافية (نماذج الملفات، التعليمات...) ----------
+function linkify(t) {
+  return esc(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+}
+async function loadPages() {
+  try {
+    const pages = await rpc('portal_pages', { p_code: CODE });
+    $('pages').innerHTML = (pages || []).map(p =>
+      '<details class="card page"><summary><b>' + esc(p.title) + '</b></summary><div style="margin-top:10px">' +
+        (p.body ? '<div style="white-space:pre-line">' + linkify(p.body) + '</div>' : '') +
+        ((p.links || []).length ? '<div class="page-links">' + p.links.map(l =>
+          '<a class="btn btn-sm" href="' + esc(l.url) + '" target="_blank" rel="noopener">📄 ' + esc(l.name || 'ملف') + '</a>').join('') + '</div>' : '') +
+        (!p.body && !(p.links || []).length ? '<p class="muted">لا يوجد محتوى بعد.</p>' : '') +
+      '</div></details>').join('');
+  } catch (e) { /* تبقى الصفحة بلا هذا القسم */ }
 }
 
 // ---------- العرض ----------

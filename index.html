@@ -7,7 +7,7 @@
 <link rel="icon" href="logo.svg?v=3" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 
@@ -281,7 +281,7 @@ function render() {
       ' <span class="muted">(' + done + ' من ' + total + ')</span></div></div>' +
       '<div class="progress" style="margin-top:8px"><div style="width:' + pct + '%"></div></div></div>';
   }
-  $('summary').innerHTML = html;
+  $('summary').innerHTML = coordTasks(d) + html;
 
   // الإعلانات
   $('announcements').innerHTML = (d.announcements || []).map(a =>
@@ -430,11 +430,56 @@ async function reviewFile(id, status, btn) {
   }
   btn.disabled = true;
   try {
-    const r = await rpc('review_upload', { p_code: CODE, p_upload_id: id, p_status: status, p_note: note });
+    let r = await rpc('review_upload', { p_code: CODE, p_upload_id: id, p_status: status, p_note: note });
+    if (r && r.need_ack) {
+      // أول اعتماد في هذا المقرر: يقرّ المنسق أولًا، ثم يُعتمد الملف
+      if (!(await askAck(r.ack_text))) { btn.disabled = false; return; }
+      const a = await rpc('coord_ack', { p_code: CODE, p_course_id: r.course_id });
+      if (!a || !a.ok) throw new UserError((a && a.error) || 'تعذّر حفظ الإقرار.');
+      r = await rpc('review_upload', { p_code: CODE, p_upload_id: id, p_status: status, p_note: note });
+    }
     if (!r || !r.ok) throw new UserError((r && r.error) || 'تعذّر الحفظ.');
     await refresh();
     toast(status === 'approved' ? 'اعتُمد الملف' : status === 'changes' ? 'أُرسلت الملاحظة' : 'أُلغي الاعتماد');
   } catch (e) { btn.disabled = false; toast(e.message || NET_ERR, 5000); }
+}
+
+// نافذة الإقرار: تعيد true إن أقرّ المنسق
+function askAck(text) {
+  return new Promise(resolve => {
+    const bg = document.createElement('div');
+    bg.className = 'modal-bg';
+    bg.innerHTML = '<div class="modal"><h2>إقرار منسق المقرر</h2>' +
+      '<div class="ack-text">' + esc(text || '') + '</div>' +
+      '<label class="ack-check"><input type="checkbox" id="ackBox"> أُقرّ بذلك</label>' +
+      '<div class="row"><div class="auto"><button class="btn-primary" id="ackOk" disabled>اعتماد</button></div>' +
+      '<div class="auto"><button id="ackNo">رجوع</button></div></div>' +
+      '<p class="muted" style="margin:10px 0 0">يظهر هذا الإقرار مرة واحدة في كل مقرر.</p></div>';
+    document.body.appendChild(bg);
+    const done = v => { bg.remove(); resolve(v); };
+    bg.querySelector('#ackBox').onchange = e => { bg.querySelector('#ackOk').disabled = !e.target.checked; };
+    bg.querySelector('#ackOk').onclick = () => done(true);
+    bg.querySelector('#ackNo').onclick = () => done(false);
+  });
+}
+
+// ---------- مهام المنسق ----------
+function coordTasks(d) {
+  const mine = d.courses.filter(c => c.is_coordinator);
+  if (!mine.length) return '';
+  const items = [];
+  mine.forEach(c => {
+    const files = [].concat(...(c.team || []).map(t => t.files || []));
+    const pend = files.filter(f => (f.review_status || 'pending') === 'pending').length;
+    const name = esc(c.name) + (c.code ? ' <span class="muted">(' + esc(c.code) + ')</span>' : '');
+    if (pend) items.push('<li>' + name + ': بقي عليك مراجعة ' + (pend === 1 ? '<b>ملف واحد</b>' : pend === 2 ? '<b>ملفين</b>' : '<b>' + pend + '</b> ' + (pend <= 10 ? 'ملفات' : 'ملفًا')) + ' من ملفات زملائك</li>');
+    c.slots.filter(s => s.shared && s.required && !(s.files && s.files.length))
+      .forEach(s => items.push('<li>' + name + ': لم يُرفع «' + esc(s.title) + '» بعد</li>'));
+  });
+  if (!items.length) return '<div class="card coord-tasks done"><h2>مهامك بصفتك منسق المقرر</h2>' +
+    'أنهيت مراجعة ملفات زملائك ورفع ما عليك، جزاك الله خيرًا.</div>';
+  return '<div class="card coord-tasks"><h2>مهامك بصفتك منسق المقرر</h2><ul>' + items.join('') + '</ul>' +
+    '<p class="muted" style="margin:8px 0 0">تجد ملفات زملائك أسفل كل مقرر تنسّقه، تحت «ملفات أساتذة المقرر».</p></div>';
 }
 
 // ---------- الرفع ----------

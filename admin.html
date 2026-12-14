@@ -57,6 +57,7 @@
     <button data-tab="templates">القائمة الافتراضية للملفات</button>
     <button data-tab="files">الملفات المرفوعة</button>
     <button data-tab="news">الإعلانات ولوحة الحالة</button>
+    <button data-tab="pages">الموعد والصفحات</button>
     <button data-tab="mail">التذكير بالبريد</button>
     <button data-tab="import">إدخال جماعي</button>
   </nav>
@@ -66,6 +67,7 @@
   <div id="tab-templates" class="hidden"></div>
   <div id="tab-files" class="hidden"></div>
   <div id="tab-news" class="hidden"></div>
+  <div id="tab-pages" class="hidden"></div>
   <div id="tab-mail" class="hidden"></div>
   <div id="tab-import" class="hidden"></div>
 </main>
@@ -73,7 +75,7 @@
 <div id="modalRoot"></div>
 
 <script src="config.js?v=2"></script>
-<script src="brand.js?v=1"></script>
+<script src="brand.js?v=2"></script>
 <script src="viewer.js?v=3"></script>
 <script>
 'use strict';
@@ -287,10 +289,10 @@ function openTab(name) {
   if (isViewer() && VIEWER_TABS.indexOf(name) === -1) name = 'track';
   TAB = name;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-  ['track', 'doctors', 'courses', 'templates', 'files', 'news', 'mail', 'import'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
+  ['track', 'doctors', 'courses', 'templates', 'files', 'news', 'pages', 'mail', 'import'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
   const el = $('tab-' + name);
   el.innerHTML = '<div class="card"><span class="spinner"></span> جارٍ التحميل...</div>';
-  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, news: loadNews, mail: loadMail, import: loadImport }[name];
+  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, news: loadNews, pages: loadPagesTab, mail: loadMail, import: loadImport }[name];
   fn().catch(e => { el.innerHTML = '<div class="card err">' + esc(errMsg(e)) + '</div>'; });
 }
 
@@ -878,6 +880,87 @@ async function saveNews(id) {
   try {
     await q(sb.from('announcements').update({ title, body: $('en_b').value.trim() || null }).eq('id', id));
     closeModal(); toast('تم الحفظ'); loadNews();
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+
+// =====================================================
+// الموعد النهائي والصفحات الإضافية
+// =====================================================
+let PAGES = [];
+async function loadPagesTab() {
+  const [st, pages] = await Promise.all([
+    q(sb.from('settings').select('key,value').in('key', ['deadline', 'deadline_label', 'deadline_show'])),
+    q(sb.from('pages').select('*').order('sort').order('created_at'))
+  ]);
+  PAGES = pages;
+  const S = {}; st.forEach(r => S[r.key] = r.value);
+  $('tab-pages').innerHTML =
+    '<div class="card"><h2>عدّاد الموعد النهائي</h2>' +
+      '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="dl_on" ' + (S.deadline_show !== false ? 'checked' : '') + '> إظهار العدّاد للدكاترة</label>' +
+      '<div class="row" style="margin-top:8px">' +
+        '<div><label>آخر موعد (اختر اليوم من التقويم)</label><input type="date" id="dl_date" value="' + esc(S.deadline || '') + '" oninput="dlPreview()"></div>' +
+        '<div><label>عنوان العدّاد</label><input type="text" id="dl_label" value="' + esc(S.deadline_label || '') + '"></div>' +
+      '</div>' +
+      '<p class="muted" id="dl_prev" style="margin:6px 0 0"></p>' +
+      '<p class="muted" style="margin:4px 0 0">ينتهي العدّ آخر ذلك اليوم، ويظهر في أعلى الصفحة الرئيسية وصفحة كل دكتور، ويصير أحمر في الأسبوع الأخير.</p>' +
+      '<div style="margin-top:10px"><button class="btn-primary" onclick="saveDeadline(this)">حفظ</button></div></div>' +
+    '<div class="card"><div class="slot-head"><h2 style="margin:0">الصفحات الإضافية (' + pages.length + ')</h2>' +
+      '<button onclick="editPage()">صفحة جديدة</button></div>' +
+      '<p class="muted">تظهر للدكاترة أسفل الإعلانات، والمخفية لا يرونها. ولإرفاق ملف: ارفعه في درايف، واجعل مشاركته «أي شخص لديه الرابط»، ثم الصق رابطه هنا.</p>' +
+      (pages.length ? pages.map(p =>
+        '<div class="file" style="align-items:flex-start"><div class="name"><b>' + esc(p.title) + '</b>' +
+          '<div class="muted">' + (p.body ? 'فيها نص' : 'بلا نص') + ' · ' + (p.links || []).length + ' ملف</div></div>' +
+          (p.active ? '<span class="badge b-ok">ظاهرة</span>' : '<span class="badge b-opt">مخفية</span>') +
+          '<button class="btn-sm" onclick="editPage(\'' + p.id + '\')">تعديل</button>' +
+          '<button class="btn-sm" onclick="toggleActive(\'pages\', \'' + p.id + '\', ' + !p.active + ')">' + (p.active ? 'إخفاء' : 'إظهار') + '</button>' +
+          '<button class="btn-sm btn-danger" onclick="delRow(\'pages\', \'' + p.id + '\', \'' + esc(String(p.title).replace(/['"\\]/g, '')) + '\')">حذف</button></div>'
+      ).join('') : '<p class="muted">لا توجد صفحات.</p>') + '</div>';
+  dlPreview();
+}
+function dlPreview() {
+  const v = $('dl_date') && $('dl_date').value;
+  $('dl_prev').textContent = v && window.Brand ? 'يوافق: ' + Brand.fmtDeadline(new Date(v + 'T23:59:59+03:00')) : '';
+}
+async function saveDeadline(btn) {
+  btn.disabled = true;
+  try {
+    await q(sb.from('settings').upsert([
+      { key: 'deadline', value: $('dl_date').value || null, description: 'آخر موعد للتسليم (ميلادي)' },
+      { key: 'deadline_label', value: norm($('dl_label').value) || 'آخر موعد للتسليم', description: 'عنوان العدّاد' },
+      { key: 'deadline_show', value: $('dl_on').checked, description: 'إظهار العدّاد' }]));
+    toast('حُفظ الموعد');
+    if (window.Brand) Brand.drawCountdown({ deadline: $('dl_date').value, deadline_label: norm($('dl_label').value), deadline_show: $('dl_on').checked });
+  } catch (e) { toast(errMsg(e), 5000); }
+  btn.disabled = false;
+}
+function editPage(id) {
+  const p = PAGES.find(x => x.id === id) || { title: '', body: '', links: [], sort: PAGES.length + 1, active: false };
+  modal('<h2>' + (id ? 'تعديل الصفحة' : 'صفحة جديدة') + '</h2>' +
+    '<label>العنوان</label><input type="text" id="pg_t" value="' + esc(p.title) + '">' +
+    '<label style="margin-top:8px">النص</label><textarea id="pg_b" rows="7" placeholder="اكتب التعليمات أو الشرح هنا. والروابط تصير قابلة للضغط.">' + esc(p.body || '') + '</textarea>' +
+    '<label style="margin-top:8px">الملفات المرفقة: كل سطر فيه اسم الملف ثم علامة | ثم رابطه</label>' +
+    '<textarea id="pg_l" rows="4" dir="auto" placeholder="نموذج توصيف المقرر | https://drive.google.com/...">' +
+      esc((p.links || []).map(l => l.name + ' | ' + l.url).join('\n')) + '</textarea>' +
+    '<div class="row" style="margin-top:8px"><div style="flex:0 0 120px"><label>الترتيب</label><input type="number" id="pg_s" value="' + (p.sort || 0) + '"></div>' +
+      '<div class="auto" style="padding-top:22px"><label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="pg_a" ' + (p.active ? 'checked' : '') + '> ظاهرة للدكاترة</label></div></div>' +
+    '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="savePage(\'' + (id || '') + '\')">حفظ</button></div>' +
+    '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>', true);
+}
+async function savePage(id) {
+  const title = norm($('pg_t').value);
+  if (!title) { toast('اكتب عنوان الصفحة'); return; }
+  const links = [], bad = [];
+  $('pg_l').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean).forEach(line => {
+    const i = line.lastIndexOf('|');
+    const name = norm(i > -1 ? line.slice(0, i) : ''), url = (i > -1 ? line.slice(i + 1) : line).trim();
+    if (/^https?:\/\/\S+$/.test(url)) links.push({ name: name || 'ملف', url }); else bad.push(line);
+  });
+  if (bad.length) { toast('هذا السطر ليس فيه رابط صحيح: ' + bad[0], 6000); return; }
+  const v = { title, body: $('pg_b').value.trim() || null, links, sort: Number($('pg_s').value) || 0, active: $('pg_a').checked, updated_at: new Date().toISOString() };
+  try {
+    if (id) await q(sb.from('pages').update(v).eq('id', id));
+    else await q(sb.from('pages').insert(v));
+    closeModal(); toast('حُفظت الصفحة'); loadPagesTab();
   } catch (e) { toast(errMsg(e), 5000); }
 }
 

@@ -999,12 +999,14 @@ async function adminDelete(id, btn) {
 // =====================================================
 let NEWS = [];
 async function loadNews() {
-  const [rows, st] = await Promise.all([
-    q(sb.from('announcements').select('*').order('created_at', { ascending: false })),
-    q(sb.from('settings').select('key,value').in('key', ['show_public_board', 'platform_title', 'platform_tagline', 'platform_org']))
+  const [rows, st, stats, crs] = await Promise.all([
+    q(sb.from('announcements').select('*').order('pinned', { ascending: false }).order('created_at', { ascending: false })),
+    q(sb.from('settings').select('key,value').in('key', ['show_public_board', 'platform_title', 'platform_tagline', 'platform_org'])),
+    q(sb.rpc('admin_ann_stats')),
+    q(sb.from('courses').select('id,name,code').eq('term_id', CUR_TERM).order('sort').order('name'))
   ]);
   const SV = {}; st.forEach(r => SV[r.key] = r.value);
-  NEWS = rows;
+  NEWS = rows; ANN_STATS = stats || {}; ANN_COURSES = crs || [];
   const boardOn = SV.show_public_board !== false;
   $('tab-news').innerHTML =
     '<div class="card"><h2>اسم المنصة والجهة</h2>' +
@@ -1017,21 +1019,87 @@ async function loadNews() {
       '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="boardOn" ' + (boardOn ? 'checked' : '') +
       ' onchange="saveBoardSetting(this)"> إظهار لوحة الحالة لأعضاء هيئة التدريس</label>' +
       '<p class="muted" style="margin:6px 0 0">تظهر أسفل صفحة كل عضو: أسماء الزملاء وحالتهم (سلّم كاملًا، سلّم ناقصًا، لم يسلّم) دون أسماء الملفات.</p></div>' +
-    '<div class="card"><h2>إعلان جديد</h2>' +
-      '<label>العنوان</label><input type="text" id="nt">' +
-      '<label style="margin-top:8px">النص (اختياري)</label><textarea id="nb" rows="4"></textarea>' +
-      '<div style="margin-top:10px"><button class="btn-primary" onclick="addNews()">نشر الإعلان</button></div>' +
-      '<p class="muted" style="margin:6px 0 0">يظهر الإعلان أعلى صفحة كل عضو، والأحدث أولًا.</p></div>' +
+    '<div class="card"><h2>إعلان جديد</h2>' + annForm(null, 'n') +
+      '<div style="margin-top:12px"><button class="btn-primary" onclick="saveAnn(\'\', this)">نشر الإعلان</button></div></div>' +
     '<div class="card"><h2>الإعلانات (' + rows.length + ')</h2>' +
-      (rows.length ? rows.map(a =>
-        '<div class="file" style="align-items:flex-start"><div class="name"><b>' + esc(a.title) + '</b>' +
-          (a.body ? '<div style="white-space:pre-line">' + esc(a.body) + '</div>' : '') +
-          '<div class="muted">' + fmtDate(a.created_at) + '</div></div>' +
-          (a.active ? '<span class="badge b-ok">ظاهر</span>' : '<span class="badge b-opt">مخفي</span>') +
-          '<button class="btn-sm" onclick="editNews(\'' + a.id + '\')">تعديل</button>' +
-          '<button class="btn-sm" onclick="toggleActive(\'announcements\', \'' + a.id + '\', ' + !a.active + ')">' + (a.active ? 'إخفاء' : 'إظهار') + '</button>' +
-          '<button class="btn-sm btn-danger" onclick="delRow(\'announcements\', \'' + a.id + '\', \'هذا الإعلان\')">حذف</button></div>'
-      ).join('') : '<p class="muted">لا توجد إعلانات.</p>') + '</div>';
+      (rows.length ? rows.map(annRow).join('') : '<p class="muted">لا توجد إعلانات.</p>') + '</div>';
+}
+let ANN_STATS = {}, ANN_COURSES = [];
+const AUD = { all: 'الجميع', men: 'شطر الطلاب', women: 'شطر الطالبات', coord: 'منسقو المقررات', course: 'أساتذة مقرر' };
+function audText(a) {
+  if (a.audience === 'course') { const c = ANN_COURSES.find(x => x.id === a.course_id); return 'أساتذة مقرر ' + (c ? '«' + c.name + '»' : ''); }
+  return AUD[a.audience] || 'الجميع';
+}
+function annRow(a) {
+  const st = ANN_STATS[a.id] || { target: 0, read: 0, unread: [] };
+  const today = new Date().toISOString().slice(0, 10);
+  const expired = a.expires_on && a.expires_on < today;
+  return '<div class="file" style="align-items:flex-start"><div class="name">' +
+    (a.pinned ? '📌 ' : '') + '<b>' + esc(a.title) + '</b>' +
+    (a.body ? '<div style="white-space:pre-line">' + esc(a.body) + '</div>' : '') +
+    '<div class="muted">' + fmtDate(a.created_at) + ' · إلى: ' + esc(audText(a)) +
+      (a.expires_on ? ' · ' + (expired ? 'انتهى في ' : 'يختفي بعد ') + fmtDate(a.expires_on) : '') +
+      (a.emailed_at ? ' · أُرسل بالبريد ' + fmtDate(a.emailed_at) : '') + '</div>' +
+    '<details style="margin-top:4px"><summary>قرأه <b>' + st.read + '</b> من ' + st.target + '</summary>' +
+      (st.unread.length ? '<div class="muted" style="margin-top:4px">لم يقرأه: ' + st.unread.map(u => esc(u.name)).join('، ') + '</div>' : '<div class="muted">قرأه الجميع.</div>') +
+    '</details></div>' +
+    (!a.active ? '<span class="badge b-opt">مخفي</span>' : expired ? '<span class="badge b-opt">منتهٍ</span>' : '<span class="badge b-ok">ظاهر</span>') +
+    '<button class="btn-sm" onclick="editNews(\'' + a.id + '\')">تعديل</button>' +
+    '<button class="btn-sm" onclick="emailAnn(\'' + a.id + '\', this)">' + (a.emailed_at ? 'إرسال بالبريد مرة أخرى' : 'إرسال بالبريد') + '</button>' +
+    '<button class="btn-sm" onclick="toggleActive(\'announcements\', \'' + a.id + '\', ' + !a.active + ')">' + (a.active ? 'إخفاء' : 'إظهار') + '</button>' +
+    '<button class="btn-sm btn-danger" onclick="delRow(\'announcements\', \'' + a.id + '\', \'هذا الإعلان\')">حذف</button></div>';
+}
+function annForm(a, p) {
+  a = a || { title: '', body: '', audience: 'all', course_id: null, pinned: false, expires_on: null };
+  return '<label>العنوان</label><input type="text" id="ant_' + p + '" value="' + esc(a.title) + '">' +
+    '<label style="margin-top:8px">النص (اختياري)</label><textarea id="anb_' + p + '" rows="4">' + esc(a.body || '') + '</textarea>' +
+    '<div class="row" style="margin-top:8px">' +
+      '<div><label>يظهر لـ</label><select id="ana_' + p + '" onchange="document.getElementById(\'ancw_' + p + '\').style.display=this.value===\'course\'?\'\':\'none\'">' +
+        Object.keys(AUD).map(k => '<option value="' + k + '"' + (a.audience === k ? ' selected' : '') + '>' + AUD[k] + '</option>').join('') + '</select></div>' +
+      '<div id="ancw_' + p + '" style="' + (a.audience === 'course' ? '' : 'display:none') + '"><label>المقرر</label><select id="anc_' + p + '">' +
+        ANN_COURSES.map(c => '<option value="' + c.id + '"' + (a.course_id === c.id ? ' selected' : '') + '>' + esc(c.name) + (c.code ? ' (' + esc(c.code) + ')' : '') + '</option>').join('') + '</select></div>' +
+      '<div><label>يختفي بعد (اختياري)</label><input type="date" id="anx_' + p + '" value="' + esc(a.expires_on || '') + '"></div>' +
+    '</div>' +
+    '<label style="display:flex; gap:8px; align-items:center; color:var(--ink); margin-top:8px"><input type="checkbox" id="anp_' + p + '"' + (a.pinned ? ' checked' : '') + '> تثبيت في الأعلى (يبقى ظاهرًا بعد قراءته)</label>' +
+    '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="ane_' + p + '"> أرسله بالبريد أيضًا إلى من يظهر لهم</label>';
+}
+function annValues(p) {
+  const aud = $('ana_' + p).value;
+  return { title: norm($('ant_' + p).value), body: $('anb_' + p).value.trim() || null, audience: aud,
+    course_id: aud === 'course' ? ($('anc_' + p).value || null) : null, pinned: $('anp_' + p).checked, expires_on: $('anx_' + p).value || null };
+}
+async function saveAnn(id, btn) {
+  const p = id ? 'e' : 'n';
+  const v = annValues(p);
+  if (!v.title) { toast('اكتب عنوان الإعلان'); return; }
+  if (v.audience === 'course' && !v.course_id) { toast('اختر المقرر'); return; }
+  const mail = $('ane_' + p).checked;
+  btn.disabled = true;
+  try {
+    let row;
+    if (id) row = (await q(sb.from('announcements').update(v).eq('id', id).select()))[0];
+    else row = (await q(sb.from('announcements').insert(v).select()))[0];
+    closeModal();
+    toast(id ? 'تم الحفظ' : 'نُشر الإعلان');
+    if (mail && row) await sendAnnMail(row.id);
+    loadNews();
+  } catch (e) { btn.disabled = false; toast(errMsg(e), 5000); }
+}
+async function sendAnnMail(id) {
+  toast('جارٍ الإرسال بالبريد...', 8000);
+  const r = await scriptCall({ action: 'admin_ann_email', token: SESSION.access_token, id });
+  if (!r || !r.ok) { toast((r && r.error) || 'تعذّر الإرسال بالبريد', 6000); return; }
+  modal('<h2>أُرسل الإعلان بالبريد</h2><p>وصل إلى ' + r.sent + '.' +
+    (r.no_email.length ? '<br>بلا بريد: ' + r.no_email.map(esc).join('، ') : '') +
+    (r.failed.length ? '<br><span class="err">تعذّر: ' + r.failed.map(esc).join('، ') + '</span>' : '') +
+    (r.over_quota.length ? '<br>لم يُرسل لانتهاء حد اليوم: ' + r.over_quota.map(esc).join('، ') : '') + '</p>' +
+    '<div style="margin-top:14px"><button class="btn-primary" onclick="closeModal(); loadNews()">حسنًا</button></div>');
+}
+async function emailAnn(id, btn) {
+  const a = NEWS.find(x => x.id === id), st = ANN_STATS[id] || { target: 0 };
+  if (!confirm('سيُرسل «' + a.title + '» بالبريد إلى ' + st.target + ' من أعضاء هيئة التدريس. هل تريد المتابعة؟')) return;
+  btn.disabled = true;
+  try { await sendAnnMail(id); } finally { btn.disabled = false; }
 }
 async function saveBrand() {
   const t = norm($('br_t').value);
@@ -1051,29 +1119,11 @@ async function saveBoardSetting(cb) {
     toast(cb.checked ? 'ستظهر لوحة الحالة لأعضاء هيئة التدريس' : 'أُخفيت لوحة الحالة');
   } catch (e) { cb.checked = !cb.checked; toast(errMsg(e), 5000); }
 }
-async function addNews() {
-  const title = norm($('nt').value);
-  if (!title) { toast('اكتب عنوان الإعلان'); return; }
-  try {
-    await q(sb.from('announcements').insert({ title, body: $('nb').value.trim() || null }));
-    toast('نُشر الإعلان'); loadNews();
-  } catch (e) { toast(errMsg(e), 5000); }
-}
 function editNews(id) {
   const a = NEWS.find(x => x.id === id);
-  modal('<h2>تعديل الإعلان</h2>' +
-    '<label>العنوان</label><input type="text" id="en_t" value="' + esc(a.title) + '">' +
-    '<label style="margin-top:8px">النص</label><textarea id="en_b" rows="5">' + esc(a.body || '') + '</textarea>' +
-    '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="saveNews(\'' + id + '\')">حفظ</button></div>' +
-    '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>');
-}
-async function saveNews(id) {
-  const title = norm($('en_t').value);
-  if (!title) { toast('اكتب عنوان الإعلان'); return; }
-  try {
-    await q(sb.from('announcements').update({ title, body: $('en_b').value.trim() || null }).eq('id', id));
-    closeModal(); toast('تم الحفظ'); loadNews();
-  } catch (e) { toast(errMsg(e), 5000); }
+  modal('<h2>تعديل الإعلان</h2>' + annForm(a, 'e') +
+    '<div class="row" style="margin-top:14px"><div class="auto"><button class="btn-primary" onclick="saveAnn(\'' + id + '\', this)">حفظ</button></div>' +
+    '<div class="auto"><button onclick="closeModal()">إلغاء</button></div></div>', true);
 }
 
 // =====================================================

@@ -1,13 +1,13 @@
 /* منصة ملفات المقررات — التصميم المشترك */
 :root {
-  --bg: #f6f5f1;
+  --bg: #f4f6f9;
   --card: #ffffff;
-  --ink: #1d2b36;
+  --ink: #1d1e34;
   --muted: #64748b;
   --line: #e3e8ec;
-  --brand: #1f5f5b;
-  --brand-2: #e9f1ef;
-  --sand: #d9b77a;
+  --brand: #2d395e;
+  --brand-2: #e8edf5;
+  --sand: #8397b9;
   --ok: #1e8e5a;
   --ok-bg: #e6f5ee;
   --warn: #b7791f;
@@ -31,18 +31,21 @@ button, input, select, textarea { font: inherit; }
 .topbar {
   background: #fff; color: var(--ink); border-bottom: 3px solid var(--sand);
   padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  flex-wrap: wrap; box-shadow: 0 1px 8px rgba(31,95,91,.06);
+  flex-wrap: wrap; box-shadow: 0 1px 8px rgba(45,57,94,.08);
 }
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .brand img { width: 46px; height: 46px; flex: 0 0 auto; }
 .brand .names { min-width: 0; line-height: 1.35; }
-.topbar h1 { font-size: 22px; margin: 0; font-weight: 600; color: var(--brand); }
+.topbar h1 { font-family: 'Reem Kufi', 'IBM Plex Sans Arabic', sans-serif; font-size: 24px; margin: 0; font-weight: 600; color: var(--brand); }
 .topbar h1 .tag { font-size: 15px; color: var(--ink); font-weight: 400; margin-inline-start: 8px; }
+.iau { height: 44px; width: auto; flex: 0 0 auto; }
+.top-end { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.card h2, .login-box h2 { font-family: 'Reem Kufi', 'IBM Plex Sans Arabic', sans-serif; font-weight: 600; }
 .brand .org { font-size: 12.5px; color: var(--muted); }
 .topbar .who { font-size: 15px; color: var(--ink); }
 .topbar .row > * { flex: 0 0 auto; }
-.topbar button { background: var(--brand-2); color: var(--brand); border: 1px solid #cfe0dc; }
-.topbar button:hover { background: #dcebe7; }
+.topbar button { background: var(--brand-2); color: var(--brand); border: 1px solid #cdd6e6; }
+.topbar button:hover { background: #dbe3f0; }
 
 .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 60px; }
 .wide { max-width: 1250px; }
@@ -63,7 +66,7 @@ button, input, select, textarea { font: inherit; }
 }
 .btn:hover, button:hover { background: #f0f3f5; }
 .btn-primary { background: var(--brand); color: #fff; border-color: var(--brand); }
-.btn-primary:hover { background: #184c49; }
+.btn-primary:hover { background: #1d2640; }
 .btn-danger { color: var(--bad); border-color: #f1c4c4; }
 .btn-danger:hover { background: var(--bad-bg); }
 .btn-sm { padding: 3px 10px; font-size: 14px; }
@@ -73,7 +76,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 input[type=text], input[type=email], input[type=password], input[type=number], select, textarea {
   width: 100%; padding: 9px 12px; border: 1px solid #cfd8de; border-radius: 9px; background: #fff;
 }
-input:focus, select:focus, textarea:focus { outline: 2px solid #9ccbd6; border-color: var(--brand); }
+input:focus, select:focus, textarea:focus { outline: 2px solid #b9c6dc; border-color: var(--brand); }
 label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 4px; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
 .row > * { flex: 1 1 180px; }
@@ -114,7 +117,7 @@ label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 4px
 .notice { border-radius: var(--radius); padding: 12px 16px; margin-bottom: 14px; }
 .notice.warn { background: var(--warn-bg); border: 1px solid #f3dcae; }
 .notice.good { background: var(--ok-bg); border: 1px solid #bfe5d1; }
-.notice.info { background: var(--brand-2); border: 1px solid #c6e2e8; }
+.notice.info { background: var(--brand-2); border: 1px solid #cdd6e6; }
 .notice ul { margin: 6px 0 0; padding-right: 20px; }
 
 /* الجداول */
@@ -141,7 +144,7 @@ tr:hover td { background: #fafcfd; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff;
   padding: 10px 18px; border-radius: 10px; z-index: 60; font-size: 15px; max-width: 90vw; }
 
-.spinner { display: inline-block; width: 18px; height: 18px; border: 3px solid #cfe3e8; border-top-color: var(--brand);
+.spinner { display: inline-block; width: 18px; height: 18px; border: 3px solid #d3dbe9; border-top-color: var(--brand);
   border-radius: 50%; animation: spin .8s linear infinite; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -152,6 +155,8 @@ tr:hover td { background: #fafcfd; }
   .topbar h1 .tag { display: block; margin: 0; font-size: 13px; }
   .brand img { width: 40px; height: 40px; }
   .brand .org { font-size: 11.5px; }
+  .iau { height: 34px; }
+  .top-end { width: 100%; justify-content: space-between; }
 }
 
 /* عارض الملفات */

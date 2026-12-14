@@ -4,16 +4,23 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>لوحة الإدارة — منصة ملفات المقررات</title>
+<title>لوحة الإدارة — نسق — منصة ملفات المقررات</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
-<body>
+<body data-prefix="لوحة الإدارة — " data-fixed-tag="1">
 
 <header class="topbar">
-  <h1>لوحة الإدارة</h1>
+  <div class="brand">
+    <img src="logo.svg" alt="">
+    <div class="names">
+      <h1><span id="title">نسق</span> <span class="tag" id="tag">لوحة الإدارة</span></h1>
+      <div class="org" id="org">لجنة الجودة · قسم الشريعة · كلية الشريعة والقانون · جامعة الإمام عبدالرحمن بن فيصل</div>
+    </div>
+  </div>
   <div class="row auto hidden" id="userbar" style="align-items:center; flex:0 0 auto">
     <span class="who" id="who"></span>
     <button class="btn-sm" onclick="signOut()">خروج</button>
@@ -63,6 +70,7 @@
 <div id="modalRoot"></div>
 
 <script src="config.js?v=2"></script>
+<script src="brand.js?v=1"></script>
 <script src="viewer.js?v=3"></script>
 <script>
 'use strict';
@@ -795,11 +803,18 @@ let NEWS = [];
 async function loadNews() {
   const [rows, st] = await Promise.all([
     q(sb.from('announcements').select('*').order('created_at', { ascending: false })),
-    q(sb.from('settings').select('key,value').eq('key', 'show_public_board'))
+    q(sb.from('settings').select('key,value').in('key', ['show_public_board', 'platform_title', 'platform_tagline', 'platform_org']))
   ]);
+  const SV = {}; st.forEach(r => SV[r.key] = r.value);
   NEWS = rows;
-  const boardOn = !st.length || st[0].value !== false;
+  const boardOn = SV.show_public_board !== false;
   $('tab-news').innerHTML =
+    '<div class="card"><h2>اسم المنصة والجهة</h2>' +
+      '<label>اسم المنصة</label><input type="text" id="br_t" value="' + esc(SV.platform_title || '') + '">' +
+      '<label style="margin-top:8px">وصف قصير بجانب الاسم</label><input type="text" id="br_g" value="' + esc(SV.platform_tagline || '') + '">' +
+      '<label style="margin-top:8px">الجهة (تظهر تحت الاسم)</label><input type="text" id="br_o" value="' + esc(SV.platform_org || '') + '">' +
+      '<div style="margin-top:10px"><button class="btn-primary" onclick="saveBrand()">حفظ</button></div>' +
+      '<p class="muted" style="margin:6px 0 0">يظهر هذا في رأس صفحة الدكاترة ولوحة الإدارة.</p></div>' +
     '<div class="card"><h2>لوحة حالة التسليم</h2>' +
       '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="boardOn" ' + (boardOn ? 'checked' : '') +
       ' onchange="saveBoardSetting(this)"> إظهار لوحة الحالة للدكاترة</label>' +
@@ -819,6 +834,18 @@ async function loadNews() {
           '<button class="btn-sm" onclick="toggleActive(\'announcements\', \'' + a.id + '\', ' + !a.active + ')">' + (a.active ? 'إخفاء' : 'إظهار') + '</button>' +
           '<button class="btn-sm btn-danger" onclick="delRow(\'announcements\', \'' + a.id + '\', \'هذا الإعلان\')">حذف</button></div>'
       ).join('') : '<p class="muted">لا توجد إعلانات.</p>') + '</div>';
+}
+async function saveBrand() {
+  const t = norm($('br_t').value);
+  if (!t) { toast('اكتب اسم المنصة'); return; }
+  try {
+    await q(sb.from('settings').upsert([
+      { key: 'platform_title', value: t, description: 'اسم المنصة' },
+      { key: 'platform_tagline', value: norm($('br_g').value), description: 'وصف قصير تحت الاسم' },
+      { key: 'platform_org', value: norm($('br_o').value), description: 'الجهة' }]));
+    $('title').textContent = t; $('org').textContent = norm($('br_o').value);
+    toast('حُفظ');
+  } catch (e) { toast(errMsg(e), 5000); }
 }
 async function saveBoardSetting(cb) {
   try {

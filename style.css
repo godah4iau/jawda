@@ -211,3 +211,9 @@ tr:hover td { background: #fafcfd; }
 }
 .page-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .page summary { cursor: pointer; }
+
+/* الاعتماد */
+.notice.bad { background: var(--bad-bg); border: 1px solid #f3c4c4; }
+.btn-ok { color: var(--ok); border-color: #bfe5d1; }
+.btn-ok:hover { background: var(--ok-bg); }
+.review-note { flex: 1 1 100%; background: var(--bad-bg); color: #7f1d1d; border-radius: 8px; padding: 6px 10px; font-size: 14px; }

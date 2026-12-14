@@ -48,6 +48,7 @@
       });
       if (!r.ok) return;
       var b = await r.json() || {};
+      window.BRAND = b;
       var set = function (id, v) { var el = document.getElementById(id); if (el && v != null) el.textContent = v; };
       set('title', b.platform_title);
       if (!document.body.dataset.fixedTag) set('tag', b.platform_tagline);

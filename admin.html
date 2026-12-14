@@ -60,6 +60,7 @@
     <button data-tab="pages">الموعد والصفحات</button>
     <button data-tab="mail">التذكير بالبريد</button>
     <button data-tab="import">إدخال جماعي</button>
+    <button data-tab="log">سجل النشاط</button>
   </nav>
   <div id="tab-track"></div>
   <div id="tab-doctors" class="hidden"></div>
@@ -70,6 +71,7 @@
   <div id="tab-pages" class="hidden"></div>
   <div id="tab-mail" class="hidden"></div>
   <div id="tab-import" class="hidden"></div>
+  <div id="tab-log" class="hidden"></div>
 </main>
 
 <div id="modalRoot"></div>
@@ -289,10 +291,10 @@ function openTab(name) {
   if (isViewer() && VIEWER_TABS.indexOf(name) === -1) name = 'track';
   TAB = name;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-  ['track', 'doctors', 'courses', 'templates', 'files', 'news', 'pages', 'mail', 'import'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
+  ['track', 'doctors', 'courses', 'templates', 'files', 'news', 'pages', 'mail', 'import', 'log'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
   const el = $('tab-' + name);
   el.innerHTML = '<div class="card"><span class="spinner"></span> جارٍ التحميل...</div>';
-  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, news: loadNews, pages: loadPagesTab, mail: loadMail, import: loadImport }[name];
+  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, news: loadNews, pages: loadPagesTab, mail: loadMail, import: loadImport, log: loadLog }[name];
   fn().catch(e => { el.innerHTML = '<div class="card err">' + esc(errMsg(e)) + '</div>'; });
 }
 
@@ -315,10 +317,12 @@ function sections() {
 // =====================================================
 let TRACK = [];
 async function loadTrack() {
-  const [tr, seen] = await Promise.all([q(sb.rpc('admin_status', { p_term: SEL_TERM })), q(sb.from('doctors').select('id,last_seen_at'))]);
+  const [tr, seen, rev] = await Promise.all([q(sb.rpc('admin_status', { p_term: SEL_TERM })), q(sb.from('doctors').select('id,last_seen_at')),
+    q(sb.rpc('admin_review_summary', { p_term: SEL_TERM }))]);
   TRACK = tr;
   const seenMap = {}; seen.forEach(d => seenMap[d.id] = d.last_seen_at);
-  TRACK.forEach(r => r.last_seen = seenMap[r.doctor_id] || null);
+  const revMap = {}; (rev || []).forEach(x => revMap[x.doctor_id + '|' + x.course_id] = x);
+  TRACK.forEach(r => { r.last_seen = seenMap[r.doctor_id] || null; r.rev = revMap[r.doctor_id + '|' + r.course_id] || { files: 0, approved: 0, changes: 0, pending: 0 }; });
   // تجميع لكل دكتور
   const byDoc = {};
   TRACK.forEach(r => {
@@ -343,9 +347,108 @@ async function loadTrack() {
       '<div><label>الحالة</label><select id="tt" onchange="drawTrack()"><option value="">الكل</option>' +
         '<option value="complete">كامل</option><option value="partial">ناقص</option><option value="none">لم يسلّم</option></select></div>' +
       '<div class="auto"><button onclick="exportTrack()">تحميل الجدول (يفتح في إكسل)</button></div>' +
+      '<div class="auto"><button class="btn-primary" onclick="openReport()">تقرير للقيادات</button></div>' +
     '</div></div>' +
     '<div class="card"><div class="table-wrap" id="trackTable"></div></div>';
   drawTrack();
+}
+// =====================================================
+// تقرير للقيادات (صفحة مستقلة تُطبع أو تُحفظ PDF)
+// =====================================================
+function openReport() {
+  const B = window.BRAND || {};
+  const term = termOf(SEL_TERM).name || '';
+  const abs = f => new URL(f, location.href).href;
+  const pct = (a, b) => b ? Math.round(a * 100 / b) : 0;
+  const now = new Date();
+  const dateStr = window.Brand ? Brand.fmtDeadline(now).replace(/^[^،]*،\s*/, '') : now.toLocaleDateString('ar-SA');
+
+  // التجميع
+  const docs = {}, courses = {}, secs = {};
+  let T = 0, D = 0, files = 0, appr = 0, chg = 0;
+  TRACK.forEach(r => {
+    T += r.required_total; D += r.required_done;
+    files += r.rev.files; appr += r.rev.approved; chg += r.rev.changes;
+    const d = docs[r.doctor_id] || (docs[r.doctor_id] = { name: r.doctor_name, section: r.section || '—', total: 0, done: 0, missing: 0, courses: [] });
+    d.total += r.required_total; d.done += r.required_done; d.courses.push(r.course_code || r.course_name);
+    const c = courses[r.course_id] || (courses[r.course_id] = { name: r.course_name, code: r.course_code, teachers: 0, total: 0, done: 0, files: 0, appr: 0, chg: 0 });
+    c.teachers++; c.total += r.required_total; c.done += r.required_done; c.files += r.rev.files; c.appr += r.rev.approved; c.chg += r.rev.changes;
+    const s = secs[r.section || '—'] || (secs[r.section || '—'] = { total: 0, done: 0, docs: new Set() });
+    s.total += r.required_total; s.done += r.required_done; s.docs.add(r.doctor_id);
+  });
+  const dl = Object.values(docs);
+  const st = d => d.total && d.done >= d.total ? 'complete' : d.done === 0 ? 'none' : 'partial';
+  const n = { complete: 0, partial: 0, none: 0 }; dl.forEach(d => n[st(d)]++);
+  const late = dl.filter(d => st(d) !== 'complete').sort((a, b) => pct(a.done, a.total) - pct(b.done, b.total));
+  const cl = Object.values(courses).sort((a, b) => pct(b.done, b.total) - pct(a.done, a.total));
+
+  let days = '';
+  if (B.deadline && B.deadline_show !== false) {
+    const left = Math.ceil((new Date(B.deadline + 'T23:59:59+03:00') - now) / 864e5);
+    days = left > 0 ? left + ' يومًا' : 'انتهى';
+  }
+  const bar = (p, cls) => '<div class="bar"><div class="' + (cls || (p >= 100 ? 'g' : p >= 50 ? 'o' : 'r')) + '" style="width:' + Math.min(p, 100) + '%"></div></div>';
+  const e = esc;
+
+  const html = '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+  '<title>تقرير متابعة ملفات المقررات — ' + e(term) + '</title>' +
+  '<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">' +
+  '<style>' +
+  '@page{size:A4;margin:12mm}*{box-sizing:border-box}body{margin:0;font-family:"IBM Plex Sans Arabic",Tahoma,sans-serif;color:#1d1e34;background:#eef1f6;font-size:13px;line-height:1.6}' +
+  '.page{max-width:820px;margin:20px auto;background:#fff;padding:28px 32px;border-radius:14px;box-shadow:0 4px 20px rgba(45,57,94,.1)}' +
+  'header{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:3px solid #8397b9;padding-bottom:14px}' +
+  '.brand{display:flex;align-items:center;gap:10px}.brand img{width:46px;height:46px}.brand b{font-size:22px;color:#2d395e}.brand small{display:block;color:#64748b;font-size:12px}' +
+  'header .iau{height:46px}' +
+  'h1{font-size:22px;color:#2d395e;margin:18px 0 2px}.sub{color:#64748b;margin:0 0 16px}' +
+  '.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px}' +
+  '.kpi{background:#f4f6fa;border-radius:12px;padding:12px;text-align:center;border-top:4px solid #2d395e}.kpi b{display:block;font-size:26px;color:#2d395e;line-height:1.3}.kpi span{color:#64748b;font-size:12px}' +
+  '.kpi.ok{border-color:#1e8e5a}.kpi.ok b{color:#1e8e5a}.kpi.warn{border-color:#e94e1b}.kpi.warn b{color:#be3e18}' +
+  'h2{font-size:16px;color:#2d395e;margin:20px 0 8px;padding-right:10px;border-right:4px solid #8397b9}' +
+  '.dist{display:flex;height:22px;border-radius:99px;overflow:hidden;margin:6px 0}.dist div{color:#fff;font-size:11px;text-align:center;line-height:22px}' +
+  '.legend{display:flex;gap:16px;color:#64748b;font-size:12px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-left:4px;vertical-align:middle}' +
+  '.bar{height:9px;background:#e7ecf3;border-radius:99px;overflow:hidden;min-width:80px}.bar div{height:100%}.g{background:#1e8e5a}.o{background:#e9a23b}.r{background:#c53030}' +
+  'table{width:100%;border-collapse:collapse}th,td{padding:6px 8px;border-bottom:1px solid #e3e8ef;text-align:right;vertical-align:middle}th{background:#2d395e;color:#fff;font-weight:600;font-size:12px}' +
+  'tr:nth-child(even) td{background:#f8f9fc}td.n{white-space:nowrap;width:1%}' +
+  '.secs{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.sec{background:#f4f6fa;border-radius:10px;padding:10px 12px}' +
+  'footer{margin-top:22px;padding-top:10px;border-top:1px solid #e3e8ef;color:#64748b;font-size:11px;display:flex;justify-content:space-between}' +
+  '.tools{text-align:center;margin:16px}.tools button{font:inherit;background:#2d395e;color:#fff;border:0;border-radius:9px;padding:9px 22px;cursor:pointer}' +
+  '@media print{body{background:#fff}.page{box-shadow:none;margin:0;padding:0;max-width:none}.tools{display:none}h2{break-after:avoid}tr{break-inside:avoid}}' +
+  '@media (max-width:600px){.kpis{grid-template-columns:repeat(2,1fr)}.page{padding:16px}}' +
+  '</style></head><body>' +
+  '<div class="tools"><button onclick="print()">طباعة أو حفظ PDF</button></div>' +
+  '<div class="page"><header><div class="brand"><img src="' + abs('logo.svg') + '" alt=""><div><b>' + e(B.platform_title || 'نسق') + '</b><small>' + e(B.platform_org || '') + '</small></div></div>' +
+  '<img class="iau" src="' + abs('iau-logo.svg') + '" alt="جامعة الإمام عبدالرحمن بن فيصل"></header>' +
+  '<h1>تقرير متابعة ملفات المقررات</h1><p class="sub">' + e(term) + ' — أُعدّ في ' + e(dateStr) + '</p>' +
+  '<div class="kpis">' +
+    '<div class="kpi"><b>' + pct(D, T) + '%</b><span>نسبة رفع الملفات المطلوبة<br>(' + D + ' من ' + T + ')</span></div>' +
+    '<div class="kpi ok"><b>' + n.complete + ' / ' + dl.length + '</b><span>أساتذة أكملوا ملفاتهم</span></div>' +
+    '<div class="kpi"><b>' + appr + '</b><span>ملفات معتمدة من ' + files + ' مرفوع' + (chg ? '<br>و' + chg + ' تحتاج تعديلًا' : '') + '</span></div>' +
+    '<div class="kpi warn"><b>' + (days || '—') + '</b><span>المتبقي على آخر موعد</span></div>' +
+  '</div>' +
+  '<h2>حالة الأساتذة</h2>' +
+  '<div class="dist">' + [['complete', '#1e8e5a'], ['partial', '#e9a23b'], ['none', '#c53030']].map(([k, c]) =>
+    n[k] ? '<div style="background:' + c + ';width:' + (n[k] * 100 / dl.length) + '%">' + n[k] + '</div>' : '').join('') + '</div>' +
+  '<div class="legend"><span><i style="background:#1e8e5a"></i>أكمل (' + n.complete + ')</span><span><i style="background:#e9a23b"></i>ناقص (' + n.partial + ')</span><span><i style="background:#c53030"></i>لم يسلّم (' + n.none + ')</span></div>' +
+  '<h2>بحسب القسم</h2><div class="secs">' + Object.keys(secs).map(k => { const s = secs[k], p = pct(s.done, s.total);
+    return '<div class="sec"><b>' + e(k) + '</b> <span style="color:#64748b">(' + s.docs.size + ' أستاذ)</span><div style="display:flex;gap:8px;align-items:center"><div style="flex:1">' + bar(p) + '</div><b>' + p + '%</b></div></div>'; }).join('') + '</div>' +
+  '<h2>المقررات (' + cl.length + ')</h2><table><thead><tr><th>المقرر</th><th>الأساتذة</th><th>نسبة الرفع</th><th></th><th>معتمد</th><th>تعديل</th></tr></thead><tbody>' +
+    cl.map(c => { const p = pct(c.done, c.total); return '<tr><td>' + e(c.name) + (c.code ? ' <span style="color:#64748b">(' + e(c.code) + ')</span>' : '') + '</td><td class="n">' + c.teachers + '</td>' +
+      '<td style="width:30%">' + bar(p) + '</td><td class="n"><b>' + p + '%</b></td><td class="n">' + c.appr + '</td><td class="n">' + (c.chg || '—') + '</td></tr>'; }).join('') + '</tbody></table>' +
+  (late.length ? '<h2>أساتذة لم يكملوا (' + late.length + ')</h2><table><thead><tr><th>الأستاذ</th><th>القسم</th><th>المقررات</th><th>المرفوع</th><th></th></tr></thead><tbody>' +
+    late.map(d => { const p = pct(d.done, d.total); return '<tr><td>' + e(d.name) + '</td><td class="n">' + e(d.section) + '</td><td>' + e(d.courses.join('، ')) + '</td>' +
+      '<td class="n">' + d.done + ' من ' + d.total + '</td><td style="width:22%">' + bar(p) + '</td></tr>'; }).join('') + '</tbody></table>' : '<h2>اكتملت ملفات جميع الأساتذة</h2>') +
+  '<footer><span>أُعدّ من منصة ' + e(B.platform_title || 'نسق') + ' — ' + e(B.platform_org || '') + '</span><span>' + e(now.toLocaleDateString('en-GB')) + '</span></footer>' +
+  '</div></body></html>';
+
+  const w = window.open('', '_blank');
+  if (!w) { toast('اسمح للمتصفح بفتح النوافذ المنبثقة، ثم أعد المحاولة', 6000); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+}
+function revCell(v) {
+  if (!v || !v.files) return '<span class="muted">—</span>';
+  return (v.approved ? '<span class="badge b-ok">معتمد ' + v.approved + '</span> ' : '') +
+    (v.changes ? '<span class="badge b-miss">تعديل ' + v.changes + '</span> ' : '') +
+    (v.pending ? '<span class="badge b-opt">ينتظر ' + v.pending + '</span>' : '');
 }
 function box(label, num, cls) {
   return '<div class="card" style="margin:0; text-align:center"><div class="muted">' + label + '</div>' +
@@ -368,7 +471,7 @@ function trackFiltered() {
 function drawTrack() {
   const rows = trackFiltered();
   if (!rows.length) { $('trackTable').innerHTML = '<p class="muted">لا توجد نتائج.</p>'; return; }
-  $('trackTable').innerHTML = '<table><thead><tr><th>الدكتور</th><th>القسم</th><th>المقرر</th><th>الإنجاز</th><th>الحالة</th><th>الناقص</th><th>آخر رفع</th><th>آخر ظهور</th></tr></thead><tbody>' +
+  $('trackTable').innerHTML = '<table><thead><tr><th>الدكتور</th><th>القسم</th><th>المقرر</th><th>الإنجاز</th><th>الحالة</th><th>الاعتماد</th><th>الناقص</th><th>آخر رفع</th><th>آخر ظهور</th></tr></thead><tbody>' +
     rows.map(r => {
       const p = r.required_total ? Math.round(r.required_done * 100 / r.required_total) : 0;
       const miss = r.missing || [];
@@ -377,6 +480,7 @@ function drawTrack() {
         '<td style="min-width:110px">' + r.required_done + ' / ' + r.required_total +
           '<div class="progress"><div style="width:' + p + '%"></div></div></td>' +
         '<td>' + rowStatus(r)[1] + '</td>' +
+        '<td style="white-space:nowrap">' + revCell(r.rev) + '</td>' +
         '<td>' + (miss.length ? '<details><summary>' + miss.length + ' ملف</summary><ul style="margin:4px 0; padding-right:18px">' +
             miss.map(m => '<li>' + esc(m) + '</li>').join('') + '</ul></details>' : '—') + '</td>' +
         '<td>' + fmtDate(r.last_upload) + '</td><td style="white-space:nowrap">' + fmtSeen(r.last_seen) + '</td></tr>';
@@ -384,10 +488,11 @@ function drawTrack() {
 }
 function exportTrack() {
   const rows = trackFiltered();
-  const head = ['الدكتور', 'القسم', 'البريد', 'المقرر', 'رمز المقرر', 'المطلوب', 'المرفوع', 'الحالة', 'الناقص', 'آخر رفع', 'آخر ظهور'];
+  const head = ['الدكتور', 'القسم', 'البريد', 'المقرر', 'رمز المقرر', 'المطلوب', 'المرفوع', 'الحالة', 'معتمد', 'يحتاج تعديلًا', 'بانتظار الاعتماد', 'الناقص', 'آخر رفع', 'آخر ظهور'];
   const lines = [head].concat(rows.map(r => [r.doctor_name, r.section || '', r.email || '', r.course_name, r.course_code || '',
     r.required_total, r.required_done,
     { complete: 'كامل', partial: 'ناقص', none: 'لم يسلّم' }[rowStatus(r)[0]],
+    r.rev.approved, r.rev.changes, r.rev.pending,
     (r.missing || []).join('، '), r.last_upload ? new Date(r.last_upload).toISOString().slice(0, 10) : '', seenText(r.last_seen)]));
   const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
   const a = document.createElement('a');
@@ -684,10 +789,11 @@ async function loadTemplates() { await editSlots('slot_templates', null); }
 let FILES = [];
 async function loadFiles() {
   FILES = await q(sb.from('uploads')
-    .select('id,file_name,file_size,uploaded_at,uploaded_by,storage_url,doctors(name,section),courses!inner(name,code,term_id),slots(title,sort)')
+    .select('id,file_name,file_size,uploaded_at,uploaded_by,storage_url,review_status,review_note,reviewed_by,course_id,doctors(name,section),courses!inner(name,code,term_id),slots(title,sort)')
     .eq('courses.term_id', SEL_TERM)
     .order('uploaded_at', { ascending: false }));
   const st = isViewer() ? [] : await q(sb.from('settings').select('key,value').in('key', ['last_sync', 'last_backup']));
+  EX_COURSES = isViewer() ? [] : await q(sb.from('courses').select('id,name,code').eq('term_id', SEL_TERM).order('sort').order('name'));
   const last = {}; (st || []).forEach(r => last[r.key] = r.value);
   $('tab-files').innerHTML = (isViewer() ? '' :
     '<div class="card"><h2>المزامنة والنسخ الاحتياطي</h2>' +
@@ -695,9 +801,19 @@ async function loadFiles() {
     '<div class="row-actions" style="display:flex;gap:8px;flex-wrap:wrap">' +
       '<button class="btn-primary" onclick="runSync(this)">مزامنة مع درايف الآن</button>' +
       '<button onclick="runBackup(this)">نسخة احتياطية الآن</button></div>' +
-    '<p class="muted" style="margin-bottom:0">' + syncLine(last.last_sync) + '<br>' + backupLine(last.last_backup) + '</p></div>') +
+    '<p class="muted" style="margin-bottom:0">' + syncLine(last.last_sync) + '<br>' + backupLine(last.last_backup) + '</p></div>' +
+    '<div class="card"><h2>تصدير الملفات</h2>' +
+      '<p class="muted" style="margin-top:0">تُنسخ الملفات في درايف داخل مجلد «تصدير»، مرتبةً: المقرر ثم الملف المطلوب ثم ملفات كل أستاذ باسمه. والأصل لا يتغير. ' +
+        'وبعد انتهاء النسخ افتح المجلد في درايف، واضغط عليه بزر الفأرة الأيمن ثم «تنزيل»، فيصلك ملفًا مضغوطًا.</p>' +
+      '<div class="row"><div><label>المقررات</label><select id="ex_c"><option value="">كل مقررات الفصل</option>' +
+        CACHE_COURSES_OPTIONS() + '</select></div>' +
+        '<div class="auto" style="padding-top:22px"><label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="ex_ap"> المعتمدة وحدها</label></div>' +
+        '<div class="auto" style="padding-top:22px"><button class="btn-primary" onclick="runExport(this)">ابدأ التصدير</button></div></div>' +
+      '<div id="exOut"></div></div>') +
     '<div class="card"><div class="slot-head"><h2 style="margin:0">الملفات المرفوعة (' + FILES.length + ')</h2></div>' +
-    '<div style="margin:10px 0"><input type="text" id="fq" placeholder="بحث باسم الدكتور أو المقرر أو الملف..." oninput="drawFiles()"></div>' +
+    '<div class="row" style="margin:10px 0"><div><input type="text" id="fq" placeholder="بحث باسم الدكتور أو المقرر أو الملف..." oninput="drawFiles()"></div>' +
+      '<div style="flex:0 1 220px"><select id="fr" onchange="drawFiles()"><option value="">كل الملفات</option>' +
+        '<option value="pending">بانتظار الاعتماد</option><option value="approved">معتمدة</option><option value="changes">تحتاج تعديلًا</option></select></div></div>' +
     '<div id="filesList"></div></div>';
   window.LAST_SYNC = last.last_sync;
   drawFiles();
@@ -747,9 +863,67 @@ async function runBackup(btn) {
   } catch (e) { toast(e.message || 'تعذّرت النسخة الاحتياطية', 6000); }
   finally { btn.disabled = false; btn.textContent = 'نسخة احتياطية الآن'; }
 }
+const REV_BADGE = {
+  approved: '<span class="badge b-ok">معتمد ✓</span>',
+  changes: '<span class="badge b-miss">يحتاج تعديلًا</span>',
+  pending: '<span class="badge b-opt">بانتظار الاعتماد</span>'
+};
+async function adminReview(id, status, btn) {
+  let note = null;
+  if (status === 'changes') {
+    note = prompt('اكتب ما يحتاج تعديله، ويراه صاحب الملف في صفحته:');
+    if (note === null) return;
+    if (!note.trim()) { toast('اكتب المطلوب تعديله.'); return; }
+  }
+  btn.disabled = true;
+  try {
+    const r = await q(sb.rpc('admin_review', { p_upload_id: id, p_status: status, p_note: note }));
+    if (!r || !r.ok) throw new Error((r && r.error) || 'تعذّر الحفظ');
+    const f = FILES.find(x => x.id === id);
+    if (f) { f.review_status = status; f.review_note = status === 'pending' ? null : note; f.reviewed_by = status === 'pending' ? null : 'لجنة الجودة'; }
+    drawFiles();
+    toast(status === 'approved' ? 'اعتُمد الملف' : status === 'changes' ? 'أُرسلت الملاحظة' : 'أُلغي الاعتماد');
+  } catch (e) { btn.disabled = false; toast(e.message || errMsg(e), 5000); }
+}
+let EX_COURSES = [];
+function CACHE_COURSES_OPTIONS() {
+  return EX_COURSES.map(c => '<option value="' + c.id + '">' + esc(c.name) + (c.code ? ' (' + esc(c.code) + ')' : '') + '</option>').join('');
+}
+async function runExport(btn) {
+  const one = $('ex_c').value, onlyAp = $('ex_ap').checked;
+  const ids = one ? [one] : [...new Set(FILES.map(f => f.course_id))];
+  const list = EX_COURSES.filter(c => ids.indexOf(c.id) !== -1);
+  if (!list.length) { toast('لا توجد ملفات للتصدير'); return; }
+  btn.disabled = true;
+  const out = $('exOut');
+  const title = one ? list[0].name : 'ملفات المقررات — ' + (termOf(SEL_TERM).name || '');
+  try {
+    const st = await scriptCall({ action: 'admin_export_start', token: SESSION.access_token, title });
+    if (!st.ok) throw new Error(st.error);
+    let copied = 0; const missing = [];
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      out.innerHTML = '<p class="muted" style="margin:10px 0 4px">جارٍ نسخ «' + esc(c.name) + '» (' + (i + 1) + ' من ' + list.length + ')... لا تغلق الصفحة.</p>' +
+        '<div class="progress up"><div style="width:' + Math.round(i * 100 / list.length) + '%"></div></div>';
+      let r = null;
+      for (let k = 0; k < 2 && !(r && r.ok); k++) {
+        try { r = await scriptCall({ action: 'admin_export_course', token: SESSION.access_token, folder_id: st.folder_id, course_id: c.id, only_approved: onlyAp }); }
+        catch (e) { r = null; }
+      }
+      if (!r || !r.ok) { missing.push(c.name + ' (تعذّر نسخه كله)'); continue; }
+      copied += r.copied; (r.missing || []).forEach(m => missing.push(c.name + ': ' + m));
+    }
+    out.innerHTML = '<div class="notice good" style="margin-top:10px"><b>انتهى التصدير: نُسخ ' + copied + ' ملف.</b> ' +
+      '<a href="' + esc(st.url) + '" target="_blank" rel="noopener">افتح المجلد في درايف</a></div>' +
+      (missing.length ? '<div class="notice warn"><b>لم يُنسخ (' + missing.length + '):</b><ul>' + missing.map(m => '<li>' + esc(m) + '</li>').join('') + '</ul></div>' : '');
+  } catch (e) { out.innerHTML = '<p class="err">' + esc(e.message || 'تعذّر التصدير') + '</p>'; }
+  btn.disabled = false;
+}
 function drawFiles() {
   const t = norm($('fq').value).toLowerCase();
-  const list = FILES.filter(f => !t || [f.file_name, f.doctors && f.doctors.name, f.courses && f.courses.name, f.slots && f.slots.title].join(' ').toLowerCase().includes(t));
+  const rf = $('fr') ? $('fr').value : '';
+  const list = FILES.filter(f => (!t || [f.file_name, f.doctors && f.doctors.name, f.courses && f.courses.name, f.slots && f.slots.title].join(' ').toLowerCase().includes(t)) &&
+    (!rf || f.review_status === rf));
   if (!list.length) { $('filesList').innerHTML = '<p class="muted">لا توجد ملفات.</p>'; return; }
   const tree = {};
   list.forEach(f => {
@@ -762,11 +936,17 @@ function drawFiles() {
     Object.keys(tree[dn]).sort().map(cn => '<div style="margin:6px 18px 0 0"><div class="muted">' + esc(cn) + '</div>' +
       tree[dn][cn].sort((a, b) => ((a.slots && a.slots.sort) || 0) - ((b.slots && b.slots.sort) || 0)).map(f =>
         '<div class="file"><span class="name"><b>' + esc(f.slots && f.slots.title) + ':</b> ' + esc(f.file_name) + '</span>' +
-        '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' +
+        '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' + (REV_BADGE[f.review_status] || '') +
+        (isViewer() ? '' :
+          (f.review_status !== 'approved' ? '<button class="btn-sm btn-ok" onclick="adminReview(\'' + f.id + '\', \'approved\', this)">اعتماد</button>' : '') +
+          (f.review_status !== 'changes' ? '<button class="btn-sm" onclick="adminReview(\'' + f.id + '\', \'changes\', this)">يحتاج تعديلًا</button>' : '') +
+          (f.review_status !== 'pending' ? '<button class="btn-sm" onclick="adminReview(\'' + f.id + '\', \'pending\', this)">تراجع</button>' : '')) +
         '<button class="btn-sm" onclick="adminView(\'' + f.id + '\')">عرض</button>' +
         '<button class="btn-sm" onclick="adminDownload(\'' + f.id + '\', this)">تنزيل</button>' +
         (f.storage_url && !isViewer() ? '<a class="btn btn-sm" href="' + esc(f.storage_url) + '" target="_blank" rel="noopener">في درايف</a>' : '') +
-        (isViewer() ? '' : '<button class="btn-sm btn-danger" onclick="adminDelete(\'' + f.id + '\', this)">حذف</button>') + '</div>').join('') +
+        (isViewer() ? '' : '<button class="btn-sm btn-danger" onclick="adminDelete(\'' + f.id + '\', this)">حذف</button>') +
+        (f.review_status === 'changes' && f.review_note ? '<div class="review-note"><b>المطلوب' + (f.reviewed_by ? ' (' + esc(f.reviewed_by) + ')' : '') + ':</b> ' + esc(f.review_note) + '</div>' : '') +
+        '</div>').join('') +
       '</div>').join('') + '</details>').join('');
 }
 async function scriptCall(payload) {
@@ -881,6 +1061,34 @@ async function saveNews(id) {
     await q(sb.from('announcements').update({ title, body: $('en_b').value.trim() || null }).eq('id', id));
     closeModal(); toast('تم الحفظ'); loadNews();
   } catch (e) { toast(errMsg(e), 5000); }
+}
+
+// =====================================================
+// سجل النشاط
+// =====================================================
+let LOG = [];
+async function loadLog() {
+  LOG = await q(sb.from('activity_log').select('*').eq('term_id', SEL_TERM).order('at', { ascending: false }).limit(1000));
+  const acts = [...new Set(LOG.map(x => x.action))];
+  $('tab-log').innerHTML = '<div class="card"><h2>سجل النشاط</h2>' +
+    '<p class="muted" style="margin-top:0">كل رفع وحذف واعتماد في هذا الفصل، والأحدث أولًا (آخر 1000 حركة).</p>' +
+    '<div class="row"><div><input type="text" id="lq" placeholder="بحث باسم أو مقرر أو ملف..." oninput="drawLog()"></div>' +
+      '<div style="flex:0 1 200px"><select id="la" onchange="drawLog()"><option value="">كل الحركات</option>' +
+        acts.map(a => '<option>' + esc(a) + '</option>').join('') + '</select></div></div>' +
+    '<div class="table-wrap" id="logTable" style="margin-top:10px"></div></div>';
+  drawLog();
+}
+function drawLog() {
+  const t = norm($('lq').value).toLowerCase(), a = $('la').value;
+  const rows = LOG.filter(x => (!a || x.action === a) &&
+    (!t || [x.actor, x.doctor_name, x.course_name, x.slot_title, x.file_name, x.note].join(' ').toLowerCase().includes(t)));
+  const cls = { 'رفع': 'b-info', 'حذف': 'b-miss', 'اعتماد': 'b-ok', 'طلب تعديل': 'b-part' };
+  $('logTable').innerHTML = rows.length ? '<table><thead><tr><th>الوقت</th><th>من</th><th>الحركة</th><th>صاحب الملف</th><th>المقرر</th><th>الملف</th><th>ملاحظة</th></tr></thead><tbody>' +
+    rows.map(x => '<tr><td style="white-space:nowrap">' + esc(new Date(x.at).toLocaleString('ar-SA', { dateStyle: 'medium', timeStyle: 'short' })) + '</td>' +
+      '<td>' + esc(x.actor || '') + '</td><td><span class="badge ' + (cls[x.action] || 'b-opt') + '">' + esc(x.action) + '</span></td>' +
+      '<td>' + esc(x.doctor_name || '') + '</td><td>' + esc(x.course_name || '') + '</td>' +
+      '<td>' + esc(x.slot_title || '') + (x.file_name ? '<div class="muted">' + esc(x.file_name) + '</div>' : '') + '</td>' +
+      '<td>' + esc(x.note || '') + '</td></tr>').join('') + '</tbody></table>' : '<p class="muted">لا توجد حركات.</p>';
 }
 
 // =====================================================

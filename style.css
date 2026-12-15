@@ -289,3 +289,19 @@ tr:hover td { background: #f9faf7; }
 .rp-row .btn-danger { justify-self: start; align-self: end; }
 .rp-foot { position: sticky; bottom: -1px; background: var(--card, #fff); border-top: 1px solid var(--line); padding-top: 10px; margin-top: 14px; }
 .rp-foot .ack-check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+
+/* ---------- شرح «؟» وإعداد التقرير ---------- */
+.hint{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;min-width:22px;padding:0;border-radius:50%;
+  border:1px solid var(--line,#cfd8cf);background:#fff;color:var(--accent,#4c6b55);font-weight:700;font-size:13px;line-height:1;cursor:pointer;vertical-align:middle}
+.hint:hover{background:var(--accent,#4c6b55);color:#fff}
+.hint-pop{position:absolute;z-index:3000;background:#2f3b33;color:#fff;padding:10px 12px;border-radius:10px;font-size:14px;line-height:1.8;
+  box-shadow:0 6px 20px rgba(0,0,0,.25);text-align:right}
+.rp-grades{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:8px}
+.rp-grades label{display:flex;flex-direction:column;gap:2px;font-weight:600;text-align:center}
+.rp-grades input{text-align:center}
+.rp-calc{margin-top:10px;padding:10px;border-radius:8px;background:#f1f5f0;line-height:1.9}
+.rp-clo{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.rp-clo label.wide{grid-column:1/-1}
+.rp-clo label span{display:block;font-size:13px;color:#555}
+.rp-clo.under{border-inline-start:4px solid #c0392b}
+.rp-clo .btn-danger{justify-self:start}

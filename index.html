@@ -421,8 +421,8 @@ const REVIEW = {
   changes: '<span class="badge b-miss">يحتاج تعديلًا</span>'
 };
 const PENDING = {
-  'own-coord': 'تم الرفع، وجارٍ مراجعته من قبل المنسق',
-  'own-quality': 'تم الرفع، وجارٍ مراجعته من قبل لجنة الجودة',
+  'own-coord': 'تم الرفع، وجار مراجعته من قبل المنسق',
+  'own-quality': 'تم الرفع، وجار مراجعته من قبل لجنة الجودة',
   'team': 'بانتظار مراجعتك'
 };
 function reviewBadge(f, who) {
@@ -525,7 +525,7 @@ function renderReportSlot(s, c) {
   const lab = {
     none: '<span class="badge ' + (s.required ? 'b-miss">لم يُكتب بعد' : 'b-opt">اختياري') + '</span>',
     draft: '<span class="badge b-part">مسودة لم تُرسل</span>',
-    submitted: '<span class="badge b-opt">' + (byCoord ? 'أُرسل، وجارٍ مراجعته من قبل المنسق' : 'أُرسل، وجارٍ مراجعته من قبل لجنة الجودة') + '</span>',
+    submitted: '<span class="badge b-opt">' + (byCoord ? 'أُرسل، وجار مراجعته من قبل المنسق' : 'أُرسل، وجار مراجعته من قبل لجنة الجودة') + '</span>',
     approved: '<span class="badge b-gold">معتمد ✓</span>',
     changes: '<span class="badge b-miss">يحتاج تعديلًا</span>'
   }[st];

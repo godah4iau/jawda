@@ -7,7 +7,7 @@
 <link rel="icon" href="logo.svg?v=4" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 
@@ -380,8 +380,12 @@ function renderSlot(s, accept, c) {
     '<div style="margin-top:8px">' +
       '<button class="btn-sm ' + (has || !s.required ? '' : 'btn-primary') + '" ' + (isBusy ? 'disabled' : '') +
         ' onclick="pickFile(\'' + s.id + '\')">' + (has ? 'إضافة ملف آخر' : 'رفع ملف') + '</button>' +
-      (s.kind === 'report' ? ' <button class="btn-sm" onclick="openReport(\'' + c.id + '\', \'' + s.id + '\')">' +
-        (s.report ? 'أكمل إعداد التقرير' : 'ساعدني في إعداد التقرير') + '</button> ' +
+      (s.kind === 'report' ? (s.report && !lockedClosed() ?
+        ' <span class="rp-draft">تقرير معدّ في المنصة:</span>' +
+        ' <button class="btn-sm" onclick="rpQuickPreview(\'' + c.id + '\', this)">معاينة</button>' +
+        ' <button class="btn-sm" onclick="openReport(\'' + c.id + '\', \'' + s.id + '\')">تعديل</button>' +
+        ' <button class="btn-sm btn-danger" onclick="rpDelete(\'' + c.id + '\', this)">حذف</button> '
+        : ' <button class="btn-sm" onclick="openReport(\'' + c.id + '\', \'' + s.id + '\')">ساعدني في إعداد التقرير</button> ') +
         hint('إن كان تقريرك جاهزًا على النموذج فاضغط «رفع ملف». وإن أردت أن تعدّه المنصة معك فاضغط «ساعدني في إعداد التقرير»: تكتب الأعداد والنصوص في صفحة واحدة، وتملأ المنصة البيانات الأساسية وتحسب النسب، ثم تُخرج لك ملف Word على النموذج المعتمد، فتراه قبل أن ترفعه.') : '') +
     '</div>') +
     '<div class="uploading" id="up-' + s.id + '"></div>' +
@@ -672,6 +676,33 @@ async function rpSave() {
     const el = $('rpSaved'); if (el) el.textContent = 'حُفظ ✓';
     return true;
   } catch (e) { const el = $('rpSaved'); if (el) el.textContent = e.message || NET_ERR; return false; }
+}
+function lockedClosed() { return !!(DATA && DATA.term && DATA.term.status === 'closed'); }
+// معاينة التقرير المعدّ في المنصة دون فتح صفحة الإعداد: يُنشأ الملف وينزل
+async function rpQuickPreview(courseId, btn) {
+  btn.disabled = true;
+  try {
+    const p = await rpc('report_get', { p_code: CODE, p_course_id: courseId, p_doctor_id: null });
+    if (!p || !p.ok) throw new UserError((p && p.error) || 'تعذّر فتح التقرير.');
+    const data = (p.report && p.report.data) || {};
+    data.meta = data.meta || {};
+    if (!data.meta.sections_count && p.sections_count) data.meta.sections_count = String(p.sections_count);
+    if (typeof JSZip === 'undefined') throw new UserError('تعذّر تحميل أداة إنشاء الملف، فتأكد من الاتصال وأعد المحاولة.');
+    const blob = await DocGen.build(p, data);
+    FileViewer.saveFile(await blobToBase64(blob), DocGen.fileName(p), MIME.docx);
+    toast('نزل الملف، فافتحه وراجعه.');
+  } catch (e) { toast(e.message || NET_ERR, 5000); }
+  btn.disabled = false;
+}
+// حذف ما كُتب في المنصة، والملف المرفوع في الخانة يبقى
+async function rpDelete(courseId, btn) {
+  if (!confirm('هل تريد حذف ما كتبته في إعداد التقرير؟\nلا يمكن استرجاعه، والملف المرفوع في الخانة (إن وُجد) يبقى كما هو.')) return;
+  btn.disabled = true;
+  try {
+    const r = await rpc('report_delete', { p_code: CODE, p_course_id: courseId });
+    if (!r || !r.ok) throw new UserError((r && r.error) || 'تعذّر الحذف.');
+    await refresh(); toast('حُذف التقرير');
+  } catch (e) { btn.disabled = false; toast(e.message || NET_ERR, 5000); }
 }
 // ما يمنع ملفًا ناقصًا: الأقسام المطلوبة، والأعداد، ونواتج التعلم
 function rpProblems() {

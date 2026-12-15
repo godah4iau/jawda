@@ -11,7 +11,7 @@
 
   // بيانات الرأس التي تُملأ تلقائيًّا
   const HEAD = [['course', 'اسم المقرر'], ['code', 'رمز المقرر'], ['department', 'القسم العلمي'], ['program', 'البرنامج الأكاديمي'],
-    ['college', 'الكلية'], ['institution', 'المؤسسة'], ['term', 'الفصل الدراسي'], ['teacher', 'أستاذ المقرر'], ['coordinator', 'منسق المقرر']];
+    ['college', 'الكلية'], ['institution', 'المؤسسة'], ['term', 'الفصل الدراسي'], ['teacher', 'أستاذ المقرر'], ['coordinator', 'منسق المقرر'], ['sections', 'الشعب']];
   function headHtml(a) {
     return '<table class="rp-head">' + HEAD.filter(h => a[h[0]]).map(h =>
       '<tr><th>' + h[1] + '</th><td>' + esc(a[h[0]]) + '</td></tr>').join('') + '</table>';

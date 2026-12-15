@@ -8,7 +8,7 @@
 <link rel="icon" href="logo.svg?v=4" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="style.css?v=20">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body data-prefix="لوحة الإدارة — " data-fixed-tag="1">
@@ -1313,7 +1313,8 @@ async function savePage(id) {
 // =====================================================
 const DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const MAIL_KEYS = ['reminder_enabled', 'reminder_weekday', 'reminder_subject', 'reminder_intro', 'reminder_signature',
-  'reminder_sender_name', 'reminder_reply_to', 'portal_url', 'last_reminder'];
+  'reminder_sender_name', 'reminder_reply_to', 'portal_url', 'last_reminder',
+  'coord_reminder_enabled', 'coord_reminder_days', 'last_coord_reminder'];
 let MAILSET = {};
 async function loadMail() {
   const rows = await q(sb.from('settings').select('key,value').in('key', MAIL_KEYS));
@@ -1341,7 +1342,58 @@ async function loadMail() {
     '<div class="card"><div class="slot-head"><h2 style="margin:0">من سيصله التذكير الآن</h2>' +
       '<button onclick="previewMail(this)">عرض القائمة والرسالة</button></div>' +
       '<p class="muted" style="margin-bottom:0">' + lastMailLine(MAILSET.last_reminder) + '</p>' +
-      '<div id="mailPreview"></div></div>';
+      '<div id="mailPreview"></div></div>' +
+    '<div class="card"><h2>تذكير منسقي المقررات</h2>' +
+      '<label style="display:flex; gap:8px; align-items:center; color:var(--ink)"><input type="checkbox" id="cr_on" ' +
+        (MAILSET.coord_reminder_enabled === true ? 'checked' : '') + '> تشغيل تذكير المنسقين</label>' +
+      '<p class="muted" style="margin:4px 0 10px">يصل المنسقَ بريدٌ فيه ملفات زملائه التي لم يراجعها، إذا بقي ملف منها بلا مراجعة أكثر من الأيام المحددة. ولا يصله أكثر من مرة في تلك المدة. ويُرسل كل صباح الساعة 9 لمن استحق.</p>' +
+      '<div class="row"><div style="flex:0 1 220px"><label>بعد كم يومًا بلا مراجعة؟</label><input type="number" min="1" id="cr_days" value="' + esc(MAILSET.coord_reminder_days || 3) + '"></div>' +
+        '<div class="auto" style="padding-top:22px"><button class="btn-primary" onclick="saveCoordMail(this)">حفظ</button></div>' +
+        '<div class="auto" style="padding-top:22px"><button onclick="previewCoord(this)">من سيصله التذكير الآن</button></div></div>' +
+      '<p class="muted" style="margin-bottom:0">' + coordLastLine(MAILSET.last_coord_reminder) + '</p>' +
+      '<div id="coordPreview"></div></div>';
+}
+function coordLastLine(r) {
+  if (!r) return 'لم يُرسل تذكير للمنسقين بعد.';
+  return 'آخر إرسال: ' + fmtDate(r.at) + (r.mode === 'manual' ? ' (يدويًا)' : ' (تلقائيًا)') + ' — وصل إلى ' + r.sent +
+    ((r.failed || []).length ? '، وتعذّر ' + r.failed.length : '') + ((r.no_email || []).length ? '، وبلا بريد ' + r.no_email.length : '') + '.';
+}
+async function saveCoordMail(btn) {
+  const days = Math.max(1, parseInt($('cr_days').value, 10) || 3);
+  btn.disabled = true;
+  try {
+    await q(sb.from('settings').upsert([{ key: 'coord_reminder_enabled', value: $('cr_on').checked }, { key: 'coord_reminder_days', value: days }]));
+    toast($('cr_on').checked ? 'حُفظ، وتذكير المنسقين يعمل بعد ' + days + ' أيام بلا مراجعة' : 'حُفظ، وتذكير المنسقين متوقف', 5000);
+    loadMail();
+  } catch (e) { toast(errMsg(e), 5000); btn.disabled = false; }
+}
+async function previewCoord(btn) {
+  btn.disabled = true; $('coordPreview').innerHTML = '<p><span class="spinner"></span> جارٍ التحميل...</p>';
+  try {
+    const r = await scriptCall({ action: 'admin_coord_preview', token: SESSION.access_token });
+    if (!r.ok) throw new Error(r.error);
+    const wm = r.targets.filter(t => t.email), nm = r.targets.filter(t => !t.email);
+    $('coordPreview').innerHTML = (r.targets.length ?
+      '<div class="notice info" style="margin-top:12px"><b>عند ' + r.targets.length + ' من المنسقين ملفات تنتظر أكثر من ' + r.days + ' أيام.</b>' +
+        (nm.length ? ' وليس لهؤلاء بريد: ' + nm.map(t => esc(t.name)).join('، ') + '.' : '') + '</div>' +
+      '<div class="table-wrap"><table><thead><tr><th>المنسق</th><th>الملفات المنتظرة</th><th>أقدمها</th></tr></thead><tbody>' +
+        r.targets.map(t => '<tr><td>' + esc(t.name) + (t.email ? '' : ' <span class="badge b-miss">بلا بريد</span>') + '</td><td>' + t.items.length + '</td><td>' +
+          Math.max(...t.items.map(i => i.days)) + ' يومًا</td></tr>').join('') + '</tbody></table></div>' +
+      (wm.length ? '<div style="margin:10px 0"><button class="btn-primary" onclick="sendCoordNow(this)">إرسال التذكير الآن (' + wm.length + ')</button></div>' : '')
+      : '<p class="notice good" style="margin-top:12px">لا ينتظر عند أي منسق ملف أكثر من ' + r.days + ' أيام.</p>') +
+      '<h3>نموذج الرسالة</h3><div class="muted">العنوان: ' + esc(r.sample.subject) + '</div>' +
+      '<div style="border:1px solid var(--line); border-radius:9px; padding:12px; margin:8px 0; background:#fff">' + r.sample.html + '</div>';
+  } catch (e) { $('coordPreview').innerHTML = '<p class="err">' + esc(e.message || 'تعذّر التحميل') + '</p>'; }
+  finally { btn.disabled = false; }
+}
+async function sendCoordNow(btn) {
+  if (!confirm('سيُرسل التذكير الآن إلى المنسقين الذين عندهم ملفات منتظرة. هل تريد المتابعة؟')) return;
+  btn.disabled = true; btn.textContent = 'جارٍ الإرسال...';
+  try {
+    const r = await scriptCall({ action: 'admin_coord_send', token: SESSION.access_token });
+    if (!r.ok) throw new Error(r.error);
+    toast(coordLastLine(r), 7000); loadMail();
+  } catch (e) { toast(e.message || 'تعذّر الإرسال', 6000); btn.disabled = false; btn.textContent = 'إرسال التذكير الآن'; }
 }
 function lastMailLine(r) {
   if (!r) return 'لم يُرسل تذكير بعد.';

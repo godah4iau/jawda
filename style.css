@@ -305,3 +305,4 @@ tr:hover td { background: #f9faf7; }
 .rp-clo label span{display:block;font-size:13px;color:#555}
 .rp-clo.under{border-inline-start:4px solid #c0392b}
 .rp-clo .btn-danger{justify-self:start}
+.rp-draft{font-size:13px;color:#555;margin-inline-start:6px}

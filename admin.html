@@ -8,7 +8,7 @@
 <link rel="icon" href="logo.svg?v=4" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body data-prefix="لوحة الإدارة — " data-fixed-tag="1">
@@ -56,6 +56,7 @@
     <button data-tab="courses">المقررات</button>
     <button data-tab="templates">القائمة الافتراضية للملفات</button>
     <button data-tab="files">الملفات المرفوعة</button>
+    <button data-tab="reports">تقارير المقررات</button>
     <button data-tab="news">الإعلانات ولوحة الحالة</button>
     <button data-tab="pages">الموعد والصفحات</button>
     <button data-tab="mail">التذكير بالبريد</button>
@@ -67,6 +68,7 @@
   <div id="tab-courses" class="hidden"></div>
   <div id="tab-templates" class="hidden"></div>
   <div id="tab-files" class="hidden"></div>
+  <div id="tab-reports" class="hidden"></div>
   <div id="tab-news" class="hidden"></div>
   <div id="tab-pages" class="hidden"></div>
   <div id="tab-mail" class="hidden"></div>
@@ -79,6 +81,7 @@
 <script src="config.js?v=2"></script>
 <script src="brand.js?v=3"></script>
 <script src="viewer.js?v=3"></script>
+<script src="report.js?v=1"></script>
 <script>
 'use strict';
 const C = window.APP_CONFIG;
@@ -172,7 +175,7 @@ async function signIn() {
 
 // حسابات الاطّلاع تُنشأ في Supabase ببريد شكلي ينتهي بهذا، ويدخل صاحبها باسم المستخدم وحده
 const LOGIN_DOMAIN = '@example.com';
-const VIEWER_TABS = ['track', 'files'];
+const VIEWER_TABS = ['track', 'files', 'reports'];
 let ROLE = null;
 const isViewer = () => ROLE === 'viewer';
 
@@ -292,10 +295,10 @@ function openTab(name) {
   if (isViewer() && VIEWER_TABS.indexOf(name) === -1) name = 'track';
   TAB = name;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-  ['track', 'doctors', 'courses', 'templates', 'files', 'news', 'pages', 'mail', 'import', 'log'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
+  ['track', 'doctors', 'courses', 'templates', 'files', 'reports', 'news', 'pages', 'mail', 'import', 'log'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
   const el = $('tab-' + name);
   el.innerHTML = '<div class="card"><span class="spinner"></span> جارٍ التحميل...</div>';
-  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, news: loadNews, pages: loadPagesTab, mail: loadMail, import: loadImport, log: loadLog }[name];
+  const fn = { track: loadTrack, doctors: loadDoctors, courses: loadCourses, templates: loadTemplates, files: loadFiles, reports: loadReports, news: loadNews, pages: loadPagesTab, mail: loadMail, import: loadImport, log: loadLog }[name];
   fn().catch(e => { el.innerHTML = '<div class="card err">' + esc(errMsg(e)) + '</div>'; });
 }
 
@@ -992,6 +995,66 @@ async function adminDelete(id, btn) {
     if (!r.ok) throw new Error(r.error);
     toast('تم الحذف'); loadFiles();
   } catch (e) { btn.disabled = false; toast(e.message || 'تعذّر الحذف', 5000); }
+}
+
+// =====================================================
+// تقارير المقررات
+// =====================================================
+let REPORTS = [], RPA = null;
+async function loadReports() {
+  REPORTS = await q(sb.rpc('admin_reports', { p_term: SEL_TERM }));
+  const n = k => REPORTS.filter(r => r.status === k).length;
+  $('tab-reports').innerHTML =
+    '<div class="row" style="margin-bottom:16px">' + box('معتمد', n('approved'), 'b-ok') + box('ينتظر المراجعة', n('submitted'), 'b-info') +
+      box('مسودة أو يحتاج تعديلًا', n('draft') + n('changes'), 'b-part') + box('لم يُكتب', n('none'), 'b-miss') + '</div>' +
+    '<div class="card"><div class="row"><div><input type="text" id="rq" placeholder="بحث بالمقرر أو الأستاذ..." oninput="drawReports()"></div>' +
+      '<div style="flex:0 1 220px"><select id="rs" onchange="drawReports()"><option value="">كل الحالات</option>' +
+      Object.keys(Report.STATUS).map(k => '<option value="' + k + '">' + Report.STATUS[k][0] + '</option>').join('') + '</select></div></div>' +
+    '<p class="muted" style="margin:8px 0 0">يراجع المنسقُ تقارير زملائه. وتراجع لجنة الجودة تقرير المنسق نفسه، وتقرير المقرر الذي له أستاذ واحد، ولها أن تراجع أي تقرير.</p>' +
+    '<div class="table-wrap" id="reportsTable" style="margin-top:10px"></div></div>';
+  drawReports();
+}
+function drawReports() {
+  const t = norm($('rq').value).toLowerCase(), st = $('rs').value;
+  const rows = REPORTS.filter(r => (!st || r.status === st) && (!t || (r.course + ' ' + (r.code || '') + ' ' + r.doctor).toLowerCase().includes(t)));
+  $('reportsTable').innerHTML = rows.length ? '<table><thead><tr><th>المقرر</th><th>الأستاذ</th><th>يراجعه</th><th>الحالة</th><th>آخر تعديل</th><th></th></tr></thead><tbody>' +
+    rows.map(r => '<tr><td>' + esc(r.course) + (r.code ? ' <span class="muted">(' + esc(r.code) + ')</span>' : '') + '</td>' +
+      '<td>' + esc(r.doctor) + ' <span class="muted">(' + esc(sec(r.section)) + ')</span></td>' +
+      '<td>' + (r.is_coordinator || !r.coordinator ? 'لجنة الجودة' : esc(r.coordinator)) + '</td>' +
+      '<td>' + Report.badge(r.status) + (r.status === 'changes' && r.review_note ? '<div class="muted">' + esc(r.review_note) + '</div>' : '') + '</td>' +
+      '<td>' + fmtDate(r.updated_at) + '</td>' +
+      '<td>' + (r.status !== 'none' ? '<button class="btn-sm" onclick="adminOpenReport(\'' + r.course_id + '\', \'' + r.doctor_id + '\')">عرض</button>' : '') + '</td></tr>').join('') +
+    '</tbody></table>' : '<p class="muted">لا توجد نتائج.</p>';
+}
+async function adminOpenReport(courseId, doctorId) {
+  try {
+    RPA = await q(sb.rpc('admin_report_get', { p_course_id: courseId, p_doctor_id: doctorId }));
+    const st = RPA.report ? RPA.report.status : 'none';
+    modal('<div class="slot-head"><h2 style="margin:0">تقرير المقرر — ' + esc(RPA.auto.teacher) + '</h2>' + Report.badge(st) + '</div>' +
+      (st === 'changes' && RPA.report.review_note ? '<div class="review-note" style="margin:10px 0"><b>المطلوب:</b> ' + esc(RPA.report.review_note) + '</div>' : '') +
+      Report.view(RPA) +
+      '<div class="row" style="margin-top:14px">' +
+        (isViewer() ? '' :
+          (st !== 'approved' && st !== 'draft' ? '<div class="auto"><button class="btn-ok" onclick="adminReviewReport(\'approved\')">اعتماد</button></div>' : '') +
+          (st !== 'changes' ? '<div class="auto"><button onclick="adminReviewReport(\'changes\')">يحتاج تعديلًا</button></div>' : '') +
+          (st === 'approved' || st === 'changes' ? '<div class="auto"><button onclick="adminReviewReport(\'submitted\')">تراجع</button></div>' : '') +
+          (st !== 'draft' ? '<div class="auto"><button onclick="adminReviewReport(\'draft\')">إعادته مسودة للأستاذ</button></div>' : '')) +
+        '<div class="auto"><button onclick="Report.print(RPA)">طباعة</button></div>' +
+        '<div class="auto"><button onclick="closeModal()">إغلاق</button></div></div>', true);
+  } catch (e) { toast(errMsg(e), 5000); }
+}
+async function adminReviewReport(status) {
+  let note = null;
+  if (status === 'changes') {
+    note = prompt('اكتب ما يحتاج تعديله في التقرير، ويراه صاحبه في صفحته:');
+    if (note === null) return;
+    if (!note.trim()) { toast('اكتب المطلوب تعديله.'); return; }
+  }
+  try {
+    const r = await q(sb.rpc('admin_report_review', { p_course_id: RPA.course_id, p_doctor_id: RPA.doctor_id, p_status: status, p_note: note }));
+    if (!r || !r.ok) throw new Error((r && r.error) || 'تعذّر الحفظ');
+    closeModal(); toast('تم'); loadReports();
+  } catch (e) { toast(e.message || errMsg(e), 5000); }
 }
 
 // =====================================================

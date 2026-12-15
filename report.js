@@ -24,6 +24,13 @@
       body = rows.length ? '<table class="rp-table"><thead><tr>' + s.columns.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
         rows.map(r => '<tr>' + s.columns.map((c, i) => '<td>' + esc(r[i] || '') + '</td>').join('') + '</tr>').join('') + '</tbody></table>'
         : '<p class="muted">لا يوجد.</p>';
+    } else if (s.type === 'grades') {
+      const g = v || {}, ks = Object.keys(g).filter(k => String(g[k]).trim() !== '');
+      body = ks.length ? '<table class="rp-table"><tr>' + ks.map(k => '<th>' + esc(k) + '</th>').join('') + '</tr><tr>' + ks.map(k => '<td>' + esc(g[k]) + '</td>').join('') + '</tr></table>' : '<p class="muted">لم يُكتب.</p>';
+    } else if (s.type === 'clo') {
+      const L = (v || []).filter(c => c && (c.code || c.text));
+      body = L.length ? '<table class="rp-table"><thead><tr><th>الرمز</th><th>الناتج</th><th>المستهدف</th><th>الفعلي</th></tr></thead><tbody>' +
+        L.map(c => '<tr><td>' + esc(c.code || '') + '</td><td>' + esc(c.text || '') + '</td><td>' + esc(c.target || '') + '</td><td>' + esc(c.actual || '') + '</td></tr>').join('') + '</tbody></table>' : '<p class="muted">لم يُكتب.</p>';
     } else {
       body = String(v || '').trim() ? '<div class="rp-text">' + esc(v) + '</div>' : '<p class="muted">لم يُكتب.</p>';
     }

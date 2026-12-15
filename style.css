@@ -271,3 +271,21 @@ tr:hover td { background: #f9faf7; }
 .bell-panel { position: fixed; top: 70px; left: 16px; width: min(420px, calc(100vw - 32px)); max-height: 70vh; overflow: auto; z-index: 50;
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 10px 30px rgba(0,0,0,.15); padding: 14px; }
 .bell-panel .ann { margin-bottom: 8px; }
+
+/* تقرير المقرر */
+.rp-modal { max-width: 860px; width: 100%; max-height: 92vh; overflow: auto; }
+.rp-sec { margin: 14px 0; }
+.rp-sec h3 { font-size: 15px; color: var(--brand); margin: 0 0 6px; }
+.rp-no { color: #8a6a28; font-weight: 600; }
+.rp-req { color: #a4533f; }
+.rp-text { white-space: pre-line; background: #f7f8f5; border-radius: 8px; padding: 8px 10px; }
+.rp-head, .rp-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.rp-head th, .rp-head td, .rp-table th, .rp-table td { border: 1px solid var(--line); padding: 5px 8px; text-align: right; vertical-align: top; }
+.rp-head th { width: 32%; background: #eef3ef; font-weight: 600; }
+.rp-table th { background: var(--brand); color: #fff; font-weight: 600; }
+.rp-auto { margin-bottom: 8px; } .rp-auto summary { cursor: pointer; color: var(--muted); }
+.rp-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-bottom: 8px; background: #fbfcfa; }
+.rp-row label span { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 2px; }
+.rp-row .btn-danger { justify-self: start; align-self: end; }
+.rp-foot { position: sticky; bottom: -1px; background: var(--card, #fff); border-top: 1px solid var(--line); padding-top: 10px; margin-top: 14px; }
+.rp-foot .ack-check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }

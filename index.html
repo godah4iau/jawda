@@ -7,7 +7,7 @@
 <link rel="icon" href="logo.svg?v=4" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
 
@@ -387,6 +387,8 @@ function renderSlot(s, accept, c) {
         ' <button class="btn-sm btn-danger" onclick="rpDelete(\'' + c.id + '\', this)">حذف</button> '
         : ' <button class="btn-sm" onclick="openReport(\'' + c.id + '\', \'' + s.id + '\')">ساعدني في إعداد التقرير</button> ') +
         hint('إن كان تقريرك جاهزًا على النموذج فاضغط «رفع ملف». وإن أردت أن تعدّه المنصة معك فاضغط «ساعدني في إعداد التقرير»: تكتب الأعداد والنصوص في صفحة واحدة، وتملأ المنصة البيانات الأساسية وتحسب النسب، ثم تُخرج لك ملف Word على النموذج المعتمد، فتراه قبل أن ترفعه.') : '') +
+      (s.kind === 'merged' && c.is_coordinator && !lockedClosed() ? ' <button class="btn-sm" onclick="openMerge(\'' + c.id + '\', \'' + s.id + '\')">ساعدني في الدمج</button> ' +
+        hint('تجمع المنصة تقارير زملائك التي اعتمدتَها مع تقريرك في ملف Word واحد على النموذج المعتمد، فتراه وتحرّره ثم ترفعه.') : '') +
     '</div>') +
     '<div class="uploading" id="up-' + s.id + '"></div>' +
     '<input type="file" class="hidden" id="in-' + s.id + '" accept="' + esc(accept) + '">' +
@@ -704,23 +706,137 @@ async function rpDelete(courseId, btn) {
     await refresh(); toast('حُذف التقرير');
   } catch (e) { btn.disabled = false; toast(e.message || NET_ERR, 5000); }
 }
-// ما يمنع ملفًا ناقصًا: الأقسام المطلوبة، والأعداد، ونواتج التعلم
-function rpProblems() {
-  const out = [], d = RP.data;
+// ---------- فحص التقرير قبل رفعه: قائمة تحقق ----------
+function rpChecks() {
+  const L = [], d = RP.data, add = (ok, t) => L.push({ ok: !!ok, t: t });
+  const num = v => v !== undefined && v !== null && String(v).trim() !== '' && !isNaN(+v);
   RP.sections.forEach(s => {
-    if (!s.required) return;
-    if (s.type === 'grades') { if (!DocGen.calc(d.grades).started) out.push('اكتب أعداد الطلاب في «' + s.title + '».'); }
-    else if (s.type === 'clo') {
+    if (s.type === 'grades') {
+      const r = DocGen.calc(d.grades);
+      add(r.started > 0, r.started ? 'أعداد الطلاب مكتوبة: بدأ المقرر ' + r.started + '، وأنهاه ' + r.finished : 'اكتب أعداد الطلاب في «' + s.title + '»');
+    } else if (s.type === 'clo') {
       const list = (d.clos || []).filter(c => c.code || c.text);
-      if (!list.length) out.push('اكتب نواتج التعلم في «' + s.title + '».');
+      add(list.length, list.length ? 'نواتج التعلم: ' + list.length : 'اكتب نواتج التعلم في «' + s.title + '»');
+      const seen = {};
       list.forEach(c => {
-        if (!/^[123]\.\d+$/.test(String(c.code || '').trim())) out.push('رمز الناتج «' + (c.code || c.text || '') + '» يُكتب هكذا: 1.1 أو 2.3، وأول رقم فيه المجال (1 أو 2 أو 3).');
-        else if (c.actual === undefined || c.actual === '') out.push('اكتب المستوى الفعلي للناتج ' + c.code + '.');
+        const code = String(c.code || '').trim(), name = code || ('«' + String(c.text || '').slice(0, 30) + '»');
+        if (!/^[123]\.\d+$/.test(code)) { add(false, 'رمز الناتج ' + name + ' يُكتب هكذا: 1.1 أو 2.3، وأول رقم فيه المجال (1 أو 2 أو 3)'); return; }
+        if (seen[code]) { add(false, 'الرمز ' + code + ' مكرر في نواتج التعلم'); return; }
+        seen[code] = 1;
+        if (!String(c.text || '').trim()) add(false, 'اكتب نص الناتج ' + code);
+        if (!num(c.target) || +c.target < 0 || +c.target > 100) add(false, 'المستوى المستهدف للناتج ' + code + ' يكون رقمًا من 0 إلى 100');
+        else if (!num(c.actual) || +c.actual < 0 || +c.actual > 100) add(false, 'المستوى الفعلي للناتج ' + code + ' يكون رقمًا من 0 إلى 100');
+        else if (+c.actual < +c.target && !String(c.comment || '').trim()) add(false, 'الناتج ' + code + ' دون المستهدف (' + c.actual + '% من ' + c.target + '%)، فاكتب تعليقك عليه');
+        else add(true, 'الناتج ' + code + ': ' + c.actual + '% والمستهدف ' + c.target + '%');
       });
-    } else if (!String(d[s.key] || '').trim()) out.push('اكتب «' + s.title + '».');
+    } else if (s.required) {
+      add(String(d[s.key] || '').trim(), (String(d[s.key] || '').trim() ? 'مكتوب: ' : 'اكتب «') + s.title + (String(d[s.key] || '').trim() ? '' : '»'));
+    }
+  });
+  const sc = +((d.meta || {}).sections_count || 0);
+  add(sc > 0, sc > 0 ? 'عدد الشعب: ' + sc : 'اكتب عدد الشعب في «البيانات الأساسية»');
+  return L;
+}
+function showChecks(L) {
+  const bad = L.filter(x => !x.ok).length;
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg'; bg.style.zIndex = 2100;
+  bg.innerHTML = '<div class="modal"><h2>قبل رفع التقرير</h2><p class="muted" style="margin-top:0">بقي ' + bad + (bad === 1 ? ' أمر' : bad === 2 ? ' أمران' : ' أمور') + ' يحتاج إلى إكمال:</p>' +
+    '<ul class="checks">' + L.sort((a, b) => a.ok - b.ok).map(x => '<li class="' + (x.ok ? 'ok' : 'no') + '">' + (x.ok ? '✓ ' : '✗ ') + esc(x.t) + '</li>').join('') + '</ul>' +
+    '<button class="btn-primary" style="width:100%">رجوع إلى التقرير</button></div>';
+  bg.querySelector('button').onclick = () => bg.remove();
+  document.body.appendChild(bg);
+}
+
+// ---------- التقرير المدمج: يجمعه منسق المقرر من تقارير زملائه المعتمدة ----------
+let MG = null;
+async function openMerge(courseId, slotId) {
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg'; bg.id = 'mgModal';
+  bg.innerHTML = '<div class="modal"><p><span class="spinner"></span> جارٍ جمع التقارير...</p></div>';
+  document.body.appendChild(bg);
+  try {
+    const p = await rpc('coord_merge_data', { p_code: CODE, p_course_id: courseId });
+    if (!p || !p.ok) throw new UserError((p && p.error) || 'تعذّر جمع التقارير.');
+    MG = p; MG.slotId = slotId;
+    MG.members.forEach(m => {
+      m.inc = !!m.data && (m.is_me || m.file === 'approved');
+      m.why = !m.data ? (m.file ? 'رفع ملفه جاهزًا، فلا تقرأ المنصة أرقامه. انقلها أنت في الملف المدمج.' : 'لم يُعدّ تقريره بعد.')
+        : (!m.is_me && m.file !== 'approved') ? (m.file ? 'لم تعتمد ملف تقريره بعد.' : 'لم يرفع ملف تقريره بعد.') : '';
+    });
+    drawMerge();
+  } catch (e) { bg.remove(); toast(e.message || NET_ERR, 5000); }
+}
+function drawMerge() {
+  const inc = MG.members.filter(m => m.inc);
+  $('mgModal').querySelector('.modal').innerHTML =
+    '<div class="slot-head"><h2 style="margin:0">التقرير المدمج</h2>' +
+      hint('تجمع المنصة تقارير الأساتذة المعدّة فيها: تُجمع أعداد الطلاب، ويُحسب كل ناتج بمتوسط يراعي عدد طلاب كل أستاذ، وتوضع النصوص بأسماء أصحابها لتحرّرها. ولا يدخل إلا تقرير اعتمدتَه، وتقريرك أنت.') + '</div>' +
+    '<p class="muted" style="margin:4px 0 12px">' + esc(MG.auto.course) + (MG.auto.code ? ' (' + esc(MG.auto.code) + ')' : '') + '</p>' +
+    MG.members.map(m => '<div class="file"><span class="name">' + (m.inc ? '✓ ' : '✗ ') + '<b>' + esc(m.name) + '</b>' + (m.is_me ? ' <span class="muted">(أنت)</span>' : '') +
+      (m.section ? ' <span class="muted">' + esc(sec(m.section)) + '</span>' : '') + '</span>' +
+      (m.inc ? '<span class="badge b-ok">يدخل في الدمج</span>' : '<span class="badge b-opt">لا يدخل</span><div class="muted" style="width:100%">' + esc(m.why) + '</div>') + '</div>').join('') +
+    (inc.length ? '<p class="muted">النصوص تُجمع بأسماء أصحابها، فنزّل الملف وحرّره في Word إن شئت، ثم ارفعه من «رفع ملف» في الخانة. أو ارفعه كما هو من الزر أدناه.</p>' +
+      '<div class="row"><div class="auto"><button onclick="mgDownload(this)">تنزيل الملف المدمج لمعاينته</button></div>' +
+      '<div class="auto"><button class="btn-primary" onclick="mgUpload(this)">رفعه في خانة «تقرير المقرر المدمج»</button></div>' +
+      '<div class="auto"><button onclick="closeMerge()">إغلاق</button></div></div>'
+      : '<p class="notice warn">لا يوجد بعد تقرير يدخل في الدمج.</p><button onclick="closeMerge()">إغلاق</button>');
+}
+function closeMerge() { const m = $('mgModal'); if (m) m.remove(); MG = null; }
+function mgData() {
+  const inc = MG.members.filter(m => m.inc), out = { meta: {}, grades: {}, clos: [] };
+  const named = (m, t) => inc.length > 1 ? m.name + ': ' + t : t;
+  out.meta.teacher = inc.map(m => m.name).join('، ');
+  out.meta.sections_count = String(inc.reduce((s, m) => s + (+((m.data.meta || {}).sections_count) || m.sections_count || 0), 0) || '');
+  // الأعداد مجموعة
+  inc.forEach(m => Object.keys(m.data.grades || {}).forEach(k => { out.grades[k] = (+out.grades[k] || 0) + (parseInt(m.data.grades[k], 10) || 0); }));
+  // النواتج: تعريفها من المنسق إن وُجد، والمستوى الفعلي متوسط يراعي عدد من بدأ عند كل أستاذ
+  const byCode = {}, order = [];
+  const lead = inc.find(m => m.is_me) || inc[0];
+  [lead].concat(inc.filter(m => m !== lead)).forEach(m => {
+    const w = DocGen.calc(m.data.grades).started || 1;
+    (m.data.clos || []).forEach(c => {
+      const code = String(c.code || '').trim(); if (!code) return;
+      let x = byCode[code];
+      if (!x) { x = byCode[code] = { code, text: c.text, plo: c.plo, methods: c.methods, target: c.target, sw: 0, sa: 0, comments: [] }; order.push(code); }
+      if (c.actual !== undefined && String(c.actual).trim() !== '' && !isNaN(+c.actual)) { x.sw += w; x.sa += w * +c.actual; }
+      if (String(c.comment || '').trim()) x.comments.push(named(m, c.comment.trim()));
+    });
+  });
+  out.clos = order.map(k => { const x = byCode[k]; return { code: x.code, text: x.text, plo: x.plo, methods: x.methods, target: x.target,
+    actual: x.sw ? Math.round(x.sa / x.sw) : '', comment: x.comments.join('\n') }; });
+  // النصوص والجداول
+  MG.sections.forEach(s => {
+    if (s.type === 'text') out[s.key] = inc.filter(m => String(m.data[s.key] || '').trim()).map(m => named(m, m.data[s.key].trim())).join('\n');
+    if (s.type === 'table') out[s.key] = [].concat(...inc.map(m => Report.rowsOf(m.data[s.key])));
   });
   return out;
 }
+async function mgFile() {
+  if (typeof JSZip === 'undefined') throw new UserError('تعذّر تحميل أداة إنشاء الملف، فتأكد من الاتصال وأعد المحاولة.');
+  const blob = await DocGen.build(MG, mgData());
+  const name = ('تقرير المقرر المدمج - ' + (MG.auto.code || MG.auto.course || '')).replace(/[\\/:*?"<>|#&']/g, ' ').replace(/\s+/g, ' ').trim() + '.docx';
+  return new File([blob], name, { type: MIME.docx });
+}
+async function mgDownload(btn) {
+  btn.disabled = true;
+  try { const f = await mgFile(); FileViewer.saveFile(await blobToBase64(f), f.name, MIME.docx); toast('نزل الملف، فافتحه وراجعه.'); }
+  catch (e) { toast(e.message || 'تعذّر إنشاء الملف.', 5000); }
+  btn.disabled = false;
+}
+async function mgUpload(btn) {
+  if (!confirm('سيُرفع الملف المدمج في خانة «تقرير المقرر المدمج». هل راجعته؟')) return;
+  btn.disabled = true;
+  try {
+    const f = await mgFile(), slotId = MG.slotId;
+    let old = null;
+    DATA.courses.forEach(c => c.slots.forEach(s => { if (s.id === slotId) (s.files || []).forEach(x => { if (x.mine && /^تقرير المقرر المدمج - /.test(x.file_name)) old = x.id; }); }));
+    closeMerge();
+    const el = $('slot-' + slotId); if (el) el.scrollIntoView({ block: 'center' });
+    await uploadFile(slotId, f, old);
+  } catch (e) { btn.disabled = false; toast(e.message || NET_ERR, 6000); }
+}
+
 async function rpBlob() {
   if (typeof JSZip === 'undefined') throw new UserError('تعذّر تحميل أداة إنشاء الملف، فتأكد من الاتصال وأعد المحاولة.');
   return DocGen.build(RP, RP.data);
@@ -732,8 +848,8 @@ async function rpDownload(btn) {
   btn.disabled = false;
 }
 async function rpUpload(btn) {
-  const probs = rpProblems();
-  if (probs.length) { alert('قبل رفع الملف:\n\n• ' + probs.slice(0, 8).join('\n• ')); return; }
+  const checks = rpChecks();
+  if (checks.some(x => !x.ok)) { showChecks(checks); return; }
   if (!$('rpAck').checked) { toast('ضع علامة الإقرار أولًا.'); return; }
   btn.disabled = true; btn.textContent = 'جارٍ إنشاء الملف...';
   clearTimeout(RP_TIMER);

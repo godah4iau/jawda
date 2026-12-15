@@ -7,7 +7,7 @@
 <link rel="icon" href="logo.svg?v=4" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=19">
+<link rel="stylesheet" href="style.css?v=20">
 </head>
 <body>
 
@@ -877,7 +877,10 @@ function coordTasks(d) {
     const files = [].concat(...(c.team || []).map(t => t.files || []));
     const pend = files.filter(f => (f.review_status || 'pending') === 'pending').length;
     const name = esc(c.name) + (c.code ? ' <span class="muted">(' + esc(c.code) + ')</span>' : '');
-    if (pend) items.push('<li>' + name + ': بقي عليك مراجعة ' + (pend === 1 ? '<b>ملف واحد</b>' : pend === 2 ? '<b>ملفين</b>' : '<b>' + pend + '</b> ' + (pend <= 10 ? 'ملفات' : 'ملفًا')) + ' من ملفات زملائك</li>');
+    const oldest = files.filter(f => (f.review_status || 'pending') === 'pending' && f.uploaded_at)
+      .reduce((m, f) => Math.max(m, Math.floor((Date.now() - new Date(f.uploaded_at)) / 864e5)), 0);
+    if (pend) items.push('<li>' + name + ': بقي عليك مراجعة ' + (pend === 1 ? '<b>ملف واحد</b>' : pend === 2 ? '<b>ملفين</b>' : '<b>' + pend + '</b> ' + (pend <= 10 ? 'ملفات' : 'ملفًا')) + ' من ملفات زملائك' +
+      (oldest >= 2 ? ' <span class="' + (oldest >= 3 ? 'late-days' : 'muted') + '">(أقدمها منذ ' + oldest + (oldest > 10 ? ' يومًا' : ' أيام') + ')</span>' : '') + '</li>');
     c.slots.filter(s => s.shared && s.required && !(s.files && s.files.length))
       .forEach(s => items.push('<li>' + name + ': لم يُرفع «' + esc(s.title) + '» بعد</li>'));
   });

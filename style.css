@@ -38,7 +38,7 @@ button, input, select, textarea { font: inherit; }
 .brand .names { min-width: 0; line-height: 1.35; }
 .topbar h1 { font-size: 22px; margin: 0; font-weight: 600; color: #fff; }
 .topbar h1 .tag { font-size: 15px; color: #dbe8df; font-weight: 400; margin-inline-start: 8px; }
-.iau { height: 62px; width: auto; flex: 0 0 auto; filter: grayscale(1) invert(1) brightness(1.6) contrast(1.2); mix-blend-mode: screen; opacity: .95; }
+.iau { height: 62px; width: auto; flex: 0 0 auto; opacity: .95; }
 .top-end { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .brand .org { font-size: 12.5px; color: #cfe0d5; }
 .topbar .who { font-size: 15px; color: #fff; }
@@ -154,8 +154,13 @@ tr:hover td { background: #f9faf7; }
   .topbar h1 .tag { display: block; margin: 0; font-size: 13px; }
   .brand img { width: 40px; height: 40px; }
   .brand .org { font-size: 11.5px; }
-  .iau { height: 46px; }
-  .top-end { width: 100%; justify-content: space-between; }
+  .topbar { position: relative; padding: 12px 12px 10px; row-gap: 10px; }
+  .brand { max-width: calc(100% - 96px); }
+  .iau { position: absolute; top: 14px; left: 12px; height: 44px; }
+  .top-end { width: 100%; }
+  #userbar { width: 100%; gap: 8px; border-top: 1px solid rgba(255,255,255,.18); padding-top: 10px; }
+  #userbar .who { margin-inline-end: auto; font-size: 14px; }
+  .topbar .btn-sm { padding: 5px 12px; }
 }
 
 /* عارض الملفات */

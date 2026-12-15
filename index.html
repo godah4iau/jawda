@@ -7,7 +7,7 @@
 <link rel="icon" href="logo.svg?v=4" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
 
@@ -66,7 +66,9 @@
 <script src="config.js?v=2"></script>
 <script src="brand.js?v=3"></script>
 <script src="viewer.js?v=3"></script>
-<script src="report.js?v=2"></script>
+<script src="report.js?v=3"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="docgen.js?v=1"></script>
 <script>
 'use strict';
 const C = window.APP_CONFIG;
@@ -234,10 +236,7 @@ async function loadPages() {
 }
 
 // ---------- العرض ----------
-function slotDone(s) {
-  if (s.kind === 'report' && s.report && ['submitted', 'approved'].indexOf(s.report.status) !== -1) return true;
-  return s.files && s.files.length > 0;
-}
+function slotDone(s) { return s.files && s.files.length > 0; }
 function slotOnMe(s) { return s.required && (!s.shared || s.can_upload !== false); }
 
 function render() {
@@ -351,7 +350,6 @@ async function loadBoard() {
 }
 
 function renderSlot(s, accept, c) {
-  if (s.kind === 'report') return renderReportSlot(s, c);
   // من يراجع ملفات هذه الخانة: المنسق، أو لجنة الجودة (ملفات المنسق نفسه، والمقرر الذي لا منسق له، والملف المشترك)
   const byCoord = !!(c && c.coordinator_name && !c.is_coordinator && !s.shared);
   const has = slotDone(s);
@@ -382,6 +380,9 @@ function renderSlot(s, accept, c) {
     '<div style="margin-top:8px">' +
       '<button class="btn-sm ' + (has || !s.required ? '' : 'btn-primary') + '" ' + (isBusy ? 'disabled' : '') +
         ' onclick="pickFile(\'' + s.id + '\')">' + (has ? 'إضافة ملف آخر' : 'رفع ملف') + '</button>' +
+      (s.kind === 'report' ? ' <button class="btn-sm" onclick="openReport(\'' + c.id + '\', \'' + s.id + '\')">' +
+        (s.report ? 'أكمل إعداد التقرير' : 'ساعدني في إعداد التقرير') + '</button> ' +
+        hint('إن كان تقريرك جاهزًا على النموذج فاضغط «رفع ملف». وإن أردت أن تعدّه المنصة معك فاضغط «ساعدني في إعداد التقرير»: تكتب الأعداد والنصوص في صفحة واحدة، وتملأ المنصة البيانات الأساسية وتحسب النسب، ثم تُخرج لك ملف Word على النموذج المعتمد، فتراه قبل أن ترفعه.') : '') +
     '</div>') +
     '<div class="uploading" id="up-' + s.id + '"></div>' +
     '<input type="file" class="hidden" id="in-' + s.id + '" accept="' + esc(accept) + '">' +
@@ -399,8 +400,6 @@ function renderTeam(c) {
       return '<div class="team-member"><div class="slot-head"><div><b>' + esc(t.name) + '</b>' +
         (t.section ? ' <span class="muted">(' + esc(sec(t.section)) + ')</span>' : '') + '</div>' +
         '<span class="badge ' + (done ? 'b-ok' : t.done_count ? 'b-part' : 'b-miss') + '">' + t.done_count + ' من ' + t.req_count + '</span></div>' +
-        '<div class="file"><span class="name"><b>تقرير المقرر:</b></span>' + teamReportBadge(t.report) +
-          (t.report && t.report.status !== 'draft' ? '<button class="btn-sm" onclick="openReport(\'' + c.id + '\', \'' + t.id + '\')">عرض التقرير</button>' : '') + '</div>' +
         (t.files.length ? t.files.map(f =>
           '<div class="file"><span class="name"><b>' + esc(f.slot_title) + ':</b> ' + esc(f.file_name) + '</span>' +
           '<span class="muted">' + fmtSize(f.file_size) + ' · ' + fmtDate(f.uploaded_at) + '</span>' + reviewBadge(f, 'team') +
@@ -516,92 +515,75 @@ document.addEventListener('click', e => {
   if (p && !p.classList.contains('hidden') && !e.target.closest('#bellPanel') && !e.target.closest('#bellBtn')) p.classList.add('hidden');
 });
 
-// ---------- تقرير المقرر ----------
-// خانة التقرير: يكتبه الأستاذ في المنصة، ثم يرسله، فيراجعه المنسق أو لجنة الجودة
-function reportState(r) { return r ? r.status : 'none'; }
-function renderReportSlot(s, c) {
-  const st = reportState(s.report);
-  const byCoord = !!(c && c.coordinator_name && !c.is_coordinator);
-  const lab = {
-    none: '<span class="badge ' + (s.required ? 'b-miss">لم يُكتب بعد' : 'b-opt">اختياري') + '</span>',
-    draft: '<span class="badge b-part">مسودة لم تُرسل</span>',
-    submitted: '<span class="badge b-opt">' + (byCoord ? 'أُرسل، وجار مراجعته من قبل المنسق' : 'أُرسل، وجار مراجعته من قبل لجنة الجودة') + '</span>',
-    approved: '<span class="badge b-gold">معتمد ✓</span>',
-    changes: '<span class="badge b-miss">يحتاج تعديلًا</span>'
-  }[st];
-  const btn = { none: 'اكتب التقرير', draft: 'أكمل التقرير', changes: 'عدّل التقرير', submitted: 'عرض التقرير', approved: 'عرض التقرير' }[st];
-  const files = (s.files || []).map(f => '<div class="file"><span class="name">📄 ' + esc(f.file_name) + '</span>' +
-    '<button class="btn-sm" onclick="viewFile(\'' + f.id + '\')">عرض</button></div>').join('');
-  return '<div class="slot report-slot" id="slot-' + s.id + '">' +
-    '<div class="slot-head"><div><div class="slot-title">' + esc(s.title) + '</div>' +
-      '<div class="slot-desc">يُكتب في المنصة مباشرة، وتُملأ بياناته الأساسية تلقائيًّا.</div></div><div>' + lab + '</div></div>' +
-    (st === 'changes' && s.report.review_note ? '<div class="review-note"><b>المطلوب' + (s.report.reviewed_by ? ' (' + esc(s.report.reviewed_by) + ')' : '') + ':</b> ' + esc(s.report.review_note) + '</div>' : '') +
-    files +
-    '<div style="margin-top:8px"><button class="btn-sm ' + (st === 'none' || st === 'draft' || st === 'changes' ? 'btn-primary' : '') +
-      '" onclick="openReport(\'' + c.id + '\')">' + btn + '</button></div></div>';
+// ---------- تقرير المقرر: «ساعدني في الإعداد» ----------
+// يكتب الأستاذ الأعداد والنصوص، فتُخرج المنصة ملف Word على النموذج المعتمد، فيراه ثم يرفعه في الخانة
+function hint(text) {
+  return '<button type="button" class="hint" aria-label="شرح" onclick="showHint(event, this)" data-tip="' + esc(text) + '">؟</button>';
 }
-function teamReportBadge(r) {
-  const st = reportState(r);
-  return { none: '<span class="badge b-miss">لم يُكتب</span>', draft: '<span class="badge b-part">مسودة</span>',
-    submitted: '<span class="badge b-opt">بانتظار مراجعتك</span>', approved: '<span class="badge b-gold">معتمد ✓</span>',
-    changes: '<span class="badge b-miss">يحتاج تعديلًا</span>' }[st];
+function showHint(ev, btn) {
+  ev.stopPropagation();
+  const old = document.querySelector('.hint-pop'); if (old) { old.remove(); if (old.dataset.for === btn.dataset.tip) return; }
+  const pop = document.createElement('div');
+  pop.className = 'hint-pop'; pop.dataset.for = btn.dataset.tip; pop.textContent = btn.dataset.tip;
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect(), w = Math.min(320, window.innerWidth - 24);
+  pop.style.width = w + 'px';
+  pop.style.left = Math.max(12, Math.min(window.innerWidth - w - 12, r.left + r.width / 2 - w / 2)) + 'px';
+  pop.style.top = (r.bottom + window.scrollY + 8) + 'px';
 }
+document.addEventListener('click', e => { if (!e.target.closest('.hint-pop')) { const p = document.querySelector('.hint-pop'); if (p) p.remove(); } });
+document.addEventListener('scroll', () => { const p = document.querySelector('.hint-pop'); if (p && !document.querySelector('#rpModal')) p.remove(); }, true);
 
 let RP = null, RP_TIMER = null;
-async function openReport(courseId, doctorId) {
+async function openReport(courseId, slotId) {
   const bg = document.createElement('div');
   bg.className = 'modal-bg'; bg.id = 'rpModal';
   bg.innerHTML = '<div class="modal rp-modal"><p><span class="spinner"></span> جارٍ فتح التقرير...</p></div>';
   document.body.appendChild(bg);
   try {
-    const p = await rpc('report_get', { p_code: CODE, p_course_id: courseId, p_doctor_id: doctorId || null });
+    const p = await rpc('report_get', { p_code: CODE, p_course_id: courseId, p_doctor_id: null });
     if (!p || !p.ok) throw new UserError((p && p.error) || 'تعذّر فتح التقرير.');
-    RP = p; RP.data = JSON.parse(JSON.stringify((p.report && p.report.data) || {}));
+    RP = p; RP.slotId = slotId;
+    RP.data = JSON.parse(JSON.stringify((p.report && p.report.data) || {}));
+    RP.data.meta = RP.data.meta || {};
+    if (!RP.data.meta.sections_count && p.sections_count) RP.data.meta.sections_count = String(p.sections_count);
     drawReport();
   } catch (e) { bg.remove(); toast(e.message || NET_ERR, 5000); }
 }
-function rpEditable() {
-  const st = reportState(RP.report);
-  return RP.mine && !RP.closed && (st === 'none' || st === 'draft' || st === 'changes');
-}
 function closeReport() {
   clearTimeout(RP_TIMER);
+  if (RP && RP.dirty) rpSave();
   const m = $('rpModal'); if (m) m.remove();
-  const pending = RP && RP.dirty; RP = null;
-  if (pending) toast('حُفظ التقرير');
-  refresh();
+  const p = document.querySelector('.hint-pop'); if (p) p.remove();
+  RP = null; refresh();
 }
 function drawReport() {
-  const p = RP, st = reportState(p.report), ed = rpEditable();
-  const a = p.auto || {};
-  let h = '<div class="slot-head"><h2 style="margin:0">تقرير المقرر' + (p.mine ? '' : ' — ' + esc(a.teacher)) + '</h2>' + Report.badge(st) + '</div>' +
-    '<p class="muted" style="margin:4px 0 12px">' + esc(a.course) + (a.code ? ' (' + esc(a.code) + ')' : '') + ' · ' + esc(a.term || '') + '</p>';
-  if (st === 'changes' && p.report.review_note) h += '<div class="review-note" style="margin-bottom:12px"><b>المطلوب' + (p.report.reviewed_by ? ' (' + esc(p.report.reviewed_by) + ')' : '') + ':</b> ' + esc(p.report.review_note) + '</div>';
-  if (!ed) {
-    h += Report.view({ auto: a, sections: p.sections, report: p.report || { data: {} } });
-  } else {
-    h += '<details class="rp-auto"><summary>البيانات الأساسية (تُملأ تلقائيًّا)</summary>' + Report.headHtml(a) + '</details>' +
-      p.sections.map(s => rpSectionEdit(s)).join('');
-  }
-  h += '<div class="rp-foot">';
-  if (ed) {
-    h += '<span class="muted" id="rpSaved">' + (p.report ? 'محفوظ' : 'يُحفظ ما تكتبه تلقائيًّا') + '</span>' +
+  const p = RP, a = p.auto || {}, ro = !!p.closed;
+  const y = $('rpModal') && $('rpModal').querySelector('.modal') ? $('rpModal').querySelector('.modal').scrollTop : 0;
+  let h = '<div class="slot-head"><h2 style="margin:0">إعداد تقرير المقرر</h2>' +
+    hint('اكتب في هذه الصفحة الأعداد والنصوص. يُحفظ ما تكتبه تلقائيًّا، فتستطيع الإكمال لاحقًا. وفي الأسفل تنزّل الملف لتراه، ثم ترفعه في خانة «تقرير المقرر» بضغطة.') + '</div>' +
+    '<p class="muted" style="margin:4px 0 12px">' + esc(a.course) + (a.code ? ' (' + esc(a.code) + ')' : '') + ' · ' + esc(a.term || '') + '</p>' +
+    '<details class="rp-auto"><summary>البيانات الأساسية (تُملأ تلقائيًّا)</summary>' + Report.headHtml(a) +
+      '<label style="margin-top:8px;display:block">عدد الشعب ' + hint('عدد الشعب التي درّستها في هذا المقرر. يُملأ من الجدول الدراسي إن كان مستوردًا، ولك أن تعدّله.') +
+      '<input type="number" min="0" value="' + esc(p.data.meta.sections_count || '') + '" oninput="RP.data.meta.sections_count=this.value; rpDirty()"></label></details>' +
+    p.sections.map(rpSectionEdit).join('');
+  h += '<div class="rp-foot"><span class="muted" id="rpSaved">' + (p.report ? 'محفوظ' : 'يُحفظ ما تكتبه تلقائيًّا') + '</span>';
+  if (ro) h += '<p class="notice info">أُغلق هذا الفصل، فلا يمكن تعديل التقرير.</p>';
+  else h += '<div class="row"><div class="auto"><button onclick="rpDownload(this)">تنزيل الملف لمعاينته</button></div>' +
+      '<div class="auto"><button onclick="closeReport()">حفظ وإغلاق</button></div></div>' +
       '<label class="ack-check"><input type="checkbox" id="rpAck"> ' + esc(p.ack_text || '') + '</label>' +
-      '<div class="row"><div class="auto"><button class="btn-primary" onclick="submitReport(this)">إرسال التقرير للمراجعة</button></div>' +
-      '<div class="auto"><button onclick="closeReport()">حفظ وإغلاق</button></div></div>';
-  } else {
-    h += '<div class="row">' +
-      (!p.mine && (st === 'submitted' || st === 'approved' || st === 'changes') ?
-        (st !== 'approved' ? '<div class="auto"><button class="btn-ok" onclick="reviewReport(\'approved\', this)">اعتماد</button></div>' : '') +
-        (st !== 'changes' ? '<div class="auto"><button onclick="reviewReport(\'changes\', this)">يحتاج تعديلًا</button></div>' : '') +
-        (st !== 'submitted' ? '<div class="auto"><button onclick="reviewReport(\'submitted\', this)">تراجع</button></div>' : '') : '') +
-      '<div class="auto"><button onclick="Report.print(RP)">طباعة</button></div>' +
-      '<div class="auto"><button onclick="closeReport()">إغلاق</button></div></div>';
-  }
+      '<button class="btn-primary" style="width:100%" onclick="rpUpload(this)">اعتماد الملف ورفعه في خانة «تقرير المقرر»</button>';
   h += '</div>';
-  $('rpModal').querySelector('.modal').innerHTML = h;
+  const m = $('rpModal').querySelector('.modal'); m.innerHTML = h; m.scrollTop = y;
+}
+function secHead(s) {
+  return '<h3>' + (s.no ? '<span class="rp-no">' + esc(s.no) + '</span> ' : '') + esc(s.title) +
+    (s.required ? ' <span class="rp-req">*</span>' : '') + (s.help ? ' ' + hint(s.help) : '') + '</h3>' +
+    (s.hint ? '<p class="muted" style="margin:0 0 6px">' + esc(s.hint) + '</p>' : '');
 }
 function rpSectionEdit(s) {
+  if (s.type === 'grades') return rpGrades(s);
+  if (s.type === 'clo') return rpClos(s);
   const v = RP.data[s.key], prev = RP.previous && RP.previous[s.key];
   const hasPrev = s.type === 'table' ? Report.rowsOf(prev).length : String(prev || '').trim();
   let body;
@@ -613,12 +595,52 @@ function rpSectionEdit(s) {
       (rows.length > 1 ? '<button class="btn-sm btn-danger" onclick="rpDelRow(\'' + s.key + '\', ' + i + ')">حذف السطر</button>' : '') + '</div>').join('') + '</div>' +
       '<button class="btn-sm" onclick="rpAddRow(\'' + s.key + '\')">+ إضافة سطر</button>';
   } else {
-    body = '<textarea rows="5" data-k="' + s.key + '" oninput="rpText(this)">' + esc(v || '') + '</textarea>';
+    body = '<textarea rows="4" data-k="' + s.key + '" oninput="rpText(this)">' + esc(v || '') + '</textarea>';
   }
-  return '<section class="rp-sec"><h3>' + (s.no ? '<span class="rp-no">' + esc(s.no) + '</span> ' : '') + esc(s.title) +
-    (s.required ? ' <span class="rp-req">*</span>' : '') + '</h3>' +
-    (s.hint ? '<p class="muted" style="margin:0 0 6px">' + esc(s.hint) + '</p>' : '') + body +
+  return '<section class="rp-sec">' + secHead(s) + body +
     (hasPrev ? '<div><button class="btn-sm" onclick="rpCopyPrev(\'' + s.key + '\')">انسخ من تقريري السابق</button></div>' : '') + '</section>';
+}
+// أ-1: عدد الطلاب في كل تقدير، والمنصة تحسب الباقي
+function rpGrades(s) {
+  const g = RP.data.grades || {}, keys = DocGen.GRADES.concat(['محروم', 'منسحب']);
+  return '<section class="rp-sec">' + secHead(s) +
+    '<div class="rp-grades">' + keys.map(k => '<label><span>' + esc(k) + '</span><input type="number" min="0" inputmode="numeric" value="' + esc(g[k] != null ? g[k] : '') +
+      '" oninput="rpGrade(\'' + k + '\', this.value)"></label>').join('') + '</div>' +
+    '<div class="rp-calc" id="rpCalc">' + rpCalcHtml() + '</div></section>';
+}
+function rpCalcHtml() {
+  const r = DocGen.calc(RP.data.grades);
+  if (!r.started) return 'اكتب الأعداد، فتظهر هنا الحسبة.';
+  return '<b>بدأوا المقرر: ' + r.started + '</b> · أنهوه: ' + r.finished + ' · ناجح: ' + r.passed + ' (' + DocGen.fmtPct(r.pct['ناجح']) + ')' +
+    ' · راسب: ' + r.failed + ' (' + DocGen.fmtPct(r.pct['راسب']) + ')<div class="muted">تأكد أن عدد من بدأ المقرر يطابق عدد طلابك في الشعب.</div>';
+}
+function rpGrade(k, v) { RP.data.grades = RP.data.grades || {}; RP.data.grades[k] = v; $('rpCalc').innerHTML = rpCalcHtml(); rpDirty(); }
+// ب-1: نواتج التعلم
+const CLO_F = [['code', 'الرمز', 'text', '1.1'], ['text', 'ناتج التعلم', 'area', ''], ['plo', 'رمز ناتج البرنامج', 'text', 'K1'], ['methods', 'طرق التقييم', 'text', 'اختبار، واجب'],
+  ['target', 'المستوى المستهدف %', 'num', '65'], ['actual', 'المستوى الفعلي %', 'num', ''], ['comment', 'التعليق على نتائج القياس', 'area', '']];
+function rpClos(s) {
+  const list = (RP.data.clos && RP.data.clos.length) ? RP.data.clos : [{}];
+  const prev = RP.previous && RP.previous.clos && RP.previous.clos.length, co = RP.coord_clos && RP.coord_clos.length;
+  return '<section class="rp-sec">' + secHead(s) + list.map((c, i) => '<div class="rp-row rp-clo' +
+      (c.target !== undefined && c.actual !== undefined && c.actual !== '' && +c.actual < +c.target ? ' under' : '') + '">' +
+      CLO_F.map(([f, lab, t, ph]) => '<label class="' + (t === 'area' ? 'wide' : '') + '"><span>' + esc(lab) + '</span>' +
+        (t === 'area' ? '<textarea rows="2" oninput="rpClo(' + i + ',\'' + f + '\',this.value)">' + esc(c[f] || '') + '</textarea>'
+          : '<input ' + (t === 'num' ? 'type="number" min="0" max="100" inputmode="decimal"' : 'type="text"') + ' placeholder="' + esc(ph) + '" value="' + esc(c[f] != null ? c[f] : '') +
+            '" oninput="rpClo(' + i + ',\'' + f + '\',this.value)">') + '</label>').join('') +
+      (list.length > 1 ? '<button class="btn-sm btn-danger" onclick="rpCloDel(' + i + ')">حذف الناتج</button>' : '') + '</div>').join('') +
+    '<button class="btn-sm" onclick="rpCloAdd()">+ إضافة ناتج</button> ' +
+    (co ? '<button class="btn-sm" onclick="rpCloFrom(\'coord\')">استعمل نواتج المنسق</button> ' : '') +
+    (prev ? '<button class="btn-sm" onclick="rpCloFrom(\'prev\')">انسخ من تقريري السابق</button>' : '') + '</section>';
+}
+function rpClo(i, f, v) { RP.data.clos = RP.data.clos && RP.data.clos.length ? RP.data.clos : [{}]; RP.data.clos[i][f] = v; rpDirty(); }
+function rpCloAdd() { RP.data.clos = (RP.data.clos && RP.data.clos.length ? RP.data.clos : [{}]).concat([{}]); rpDirty(); drawReport(); }
+function rpCloDel(i) { RP.data.clos.splice(i, 1); rpDirty(); drawReport(); }
+function rpCloFrom(src) {
+  const from = src === 'coord' ? RP.coord_clos : RP.previous.clos;
+  if ((RP.data.clos || []).some(c => c.text || c.code) && !confirm('سيُستبدل ما كتبته في نواتج التعلم. هل تريد المتابعة؟')) return;
+  // من المنسق: التعريفات وحدها (الرمز والنص والربط والطريقة والمستهدف)، ويكتب الأستاذ المستوى الفعلي عنده
+  RP.data.clos = from.map(c => src === 'coord' ? { code: c.code, text: c.text, plo: c.plo, methods: c.methods, target: c.target } : Object.assign({}, c));
+  rpDirty(); drawReport();
 }
 function rpCurrentRows(key) {
   const sec = RP.sections.find(s => s.key === key);
@@ -626,14 +648,8 @@ function rpCurrentRows(key) {
   return rows.map(r => sec.columns.map((c, j) => (r && r[j]) || ''));
 }
 function rpText(el) { RP.data[el.dataset.k] = el.value; rpDirty(); }
-function rpCell(el) {
-  const rows = rpCurrentRows(el.dataset.k);
-  rows[+el.dataset.r][+el.dataset.c] = el.value; RP.data[el.dataset.k] = rows; rpDirty();
-}
-function rpAddRow(key) {
-  const sec = RP.sections.find(s => s.key === key);
-  const rows = rpCurrentRows(key); rows.push(sec.columns.map(() => '')); RP.data[key] = rows; rpDirty(); drawReport();
-}
+function rpCell(el) { const rows = rpCurrentRows(el.dataset.k); rows[+el.dataset.r][+el.dataset.c] = el.value; RP.data[el.dataset.k] = rows; rpDirty(); }
+function rpAddRow(key) { const sec = RP.sections.find(s => s.key === key); const rows = rpCurrentRows(key); rows.push(sec.columns.map(() => '')); RP.data[key] = rows; rpDirty(); drawReport(); }
 function rpDelRow(key, i) { const rows = rpCurrentRows(key); rows.splice(i, 1); RP.data[key] = rows; rpDirty(); drawReport(); }
 function rpCopyPrev(key) {
   const cur = RP.data[key], has = Array.isArray(cur) ? Report.rowsOf(cur).length : String(cur || '').trim();
@@ -652,43 +668,57 @@ async function rpSave() {
     const r = await rpc('report_save', { p_code: CODE, p_course_id: p.course_id, p_data: p.data });
     if (!r || !r.ok) throw new UserError((r && r.error) || 'تعذّر الحفظ.');
     if (!p.report) p.report = { status: 'draft' };
+    p.dirty = false;
     const el = $('rpSaved'); if (el) el.textContent = 'حُفظ ✓';
     return true;
   } catch (e) { const el = $('rpSaved'); if (el) el.textContent = e.message || NET_ERR; return false; }
 }
-async function submitReport(btn) {
-  if (!$('rpAck').checked) { toast('ضع علامة الإقرار أولًا.'); return; }
-  btn.disabled = true;
-  clearTimeout(RP_TIMER);
-  if (!(await rpSave())) { btn.disabled = false; return; }
-  try {
-    const r = await rpc('report_submit', { p_code: CODE, p_course_id: RP.course_id });
-    if (!r || !r.ok) throw new UserError((r && r.error) || 'تعذّر الإرسال.');
-    RP.dirty = false; closeReport();
-    toast('أُرسل التقرير للمراجعة، جزاك الله خيرًا', 5000);
-  } catch (e) { btn.disabled = false; toast(e.message || NET_ERR, 6000); }
+// ما يمنع ملفًا ناقصًا: الأقسام المطلوبة، والأعداد، ونواتج التعلم
+function rpProblems() {
+  const out = [], d = RP.data;
+  RP.sections.forEach(s => {
+    if (!s.required) return;
+    if (s.type === 'grades') { if (!DocGen.calc(d.grades).started) out.push('اكتب أعداد الطلاب في «' + s.title + '».'); }
+    else if (s.type === 'clo') {
+      const list = (d.clos || []).filter(c => c.code || c.text);
+      if (!list.length) out.push('اكتب نواتج التعلم في «' + s.title + '».');
+      list.forEach(c => {
+        if (!/^[123]\.\d+$/.test(String(c.code || '').trim())) out.push('رمز الناتج «' + (c.code || c.text || '') + '» يُكتب هكذا: 1.1 أو 2.3، وأول رقم فيه المجال (1 أو 2 أو 3).');
+        else if (c.actual === undefined || c.actual === '') out.push('اكتب المستوى الفعلي للناتج ' + c.code + '.');
+      });
+    } else if (!String(d[s.key] || '').trim()) out.push('اكتب «' + s.title + '».');
+  });
+  return out;
 }
-async function reviewReport(status, btn) {
-  let note = null;
-  if (status === 'changes') {
-    note = prompt('اكتب ما يحتاج تعديله في التقرير، ويراه صاحبه في صفحته:');
-    if (note === null) return;
-    if (!note.trim()) { toast('اكتب المطلوب تعديله.'); return; }
-  }
+async function rpBlob() {
+  if (typeof JSZip === 'undefined') throw new UserError('تعذّر تحميل أداة إنشاء الملف، فتأكد من الاتصال وأعد المحاولة.');
+  return DocGen.build(RP, RP.data);
+}
+async function rpDownload(btn) {
   btn.disabled = true;
-  const args = { p_code: CODE, p_course_id: RP.course_id, p_doctor_id: RP.doctor_id, p_status: status, p_note: note };
+  try { FileViewer.saveFile(await blobToBase64(await rpBlob()), DocGen.fileName(RP), MIME.docx); toast('نزل الملف، فافتحه وراجعه.'); }
+  catch (e) { toast(e.message || 'تعذّر إنشاء الملف.', 5000); }
+  btn.disabled = false;
+}
+async function rpUpload(btn) {
+  const probs = rpProblems();
+  if (probs.length) { alert('قبل رفع الملف:\n\n• ' + probs.slice(0, 8).join('\n• ')); return; }
+  if (!$('rpAck').checked) { toast('ضع علامة الإقرار أولًا.'); return; }
+  btn.disabled = true; btn.textContent = 'جارٍ إنشاء الملف...';
+  clearTimeout(RP_TIMER);
   try {
-    let r = await rpc('report_review', args);
-    if (r && r.need_ack) {
-      if (!(await askAck(r.ack_text))) { btn.disabled = false; return; }
-      const a = await rpc('coord_ack', { p_code: CODE, p_course_id: r.course_id });
-      if (!a || !a.ok) throw new UserError((a && a.error) || 'تعذّر حفظ الإقرار.');
-      r = await rpc('report_review', args);
-    }
-    if (!r || !r.ok) throw new UserError((r && r.error) || 'تعذّر الحفظ.');
-    closeReport();
-    toast(status === 'approved' ? 'اعتُمد التقرير' : status === 'changes' ? 'أُرسلت الملاحظة' : 'أُلغي الاعتماد');
-  } catch (e) { btn.disabled = false; toast(e.message || NET_ERR, 5000); }
+    if (!(await rpSave())) throw new UserError('تعذّر حفظ التقرير، فأعد المحاولة.');
+    const blob = await rpBlob();
+    const file = new File([blob], DocGen.fileName(RP), { type: MIME.docx });
+    const slotId = RP.slotId, courseId = RP.course_id;
+    // يحلّ محل ملف أعدّته المنصة من قبل في الخانة نفسها
+    let old = null;
+    DATA.courses.forEach(c => c.slots.forEach(s => { if (s.id === slotId) (s.files || []).forEach(f => { if (f.mine && /^تقرير المقرر - /.test(f.file_name)) old = f.id; }); }));
+    const m = $('rpModal'); if (m) m.remove(); RP = null;
+    const slotEl = $('slot-' + slotId); if (slotEl) slotEl.scrollIntoView({ block: 'center' });
+    const ok = await uploadFile(slotId, file, old);
+    if (ok) { await rpc('report_submit', { p_code: CODE, p_course_id: courseId }); refresh(); }
+  } catch (e) { btn.disabled = false; btn.textContent = 'اعتماد الملف ورفعه في خانة «تقرير المقرر»'; toast(e.message || NET_ERR, 6000); }
 }
 
 // ---------- مهام المنسق ----------
@@ -700,8 +730,6 @@ function coordTasks(d) {
     const files = [].concat(...(c.team || []).map(t => t.files || []));
     const pend = files.filter(f => (f.review_status || 'pending') === 'pending').length;
     const name = esc(c.name) + (c.code ? ' <span class="muted">(' + esc(c.code) + ')</span>' : '');
-    const rpend = (c.team || []).filter(t => t.report && t.report.status === 'submitted').length;
-    if (rpend) items.push('<li>' + name + ': بقي عليك مراجعة ' + (rpend === 1 ? '<b>تقرير واحد</b>' : rpend === 2 ? '<b>تقريرين</b>' : '<b>' + rpend + '</b> تقارير') + ' من تقارير زملائك</li>');
     if (pend) items.push('<li>' + name + ': بقي عليك مراجعة ' + (pend === 1 ? '<b>ملف واحد</b>' : pend === 2 ? '<b>ملفين</b>' : '<b>' + pend + '</b> ' + (pend <= 10 ? 'ملفات' : 'ملفًا')) + ' من ملفات زملائك</li>');
     c.slots.filter(s => s.shared && s.required && !(s.files && s.files.length))
       .forEach(s => items.push('<li>' + name + ': لم يُرفع «' + esc(s.title) + '» بعد</li>'));
@@ -778,6 +806,7 @@ async function uploadFile(slotId, file, replaceId) {
     await refresh();
     setUp(slotId, '<div class="ok-msg">تم رفع الملف بنجاح ✓</div>');
     toast('تم رفع «' + file.name + '» بنجاح');
+    return true;
   } catch (e) {
     busy[slotId] = false;
     if (slotEl) slotEl.querySelectorAll('button').forEach(b => b.disabled = false);

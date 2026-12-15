@@ -81,7 +81,7 @@
 <script src="config.js?v=2"></script>
 <script src="brand.js?v=3"></script>
 <script src="viewer.js?v=3"></script>
-<script src="report.js?v=1"></script>
+<script src="report.js?v=2"></script>
 <script>
 'use strict';
 const C = window.APP_CONFIG;
@@ -1402,11 +1402,152 @@ async function sendMailNow(btn) {
 }
 
 // =====================================================
+// الاستيراد من «سجلات»: الجدول الدراسي (المقررات والشعب والأساتذة)
+// =====================================================
+let SIS = null;
+function sisCard() {
+  return '<div class="card"><h2>استيراد الجدول الدراسي من «سجلات»</h2>' +
+    '<p class="muted" style="margin-top:0">نزّل من «سجلات» ملف الجدول الدراسي (Excel) لفصل <b>' + esc(termOf(SEL_TERM).name || '') + '</b>، ثم اختره هنا. ' +
+    'تعرض المنصة ما ستفعله قبل أن تحفظ شيئًا، ولا يتكرر شيء إذا رفعت الملف مرة ثانية.</p>' +
+    '<input type="file" id="sisFile" accept=".xlsx,.xls,.csv" onchange="sisRead(this)">' +
+    '<div id="sisOut" style="margin-top:12px"></div></div>';
+}
+function loadScriptOnce(src) {
+  return new Promise((res, rej) => {
+    if (document.querySelector('script[src="' + src + '"]')) return res();
+    const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => rej(new Error('تعذّر تحميل قارئ ملفات إكسل.'));
+    document.head.appendChild(el);
+  });
+}
+// توحيد كتابة الأسماء العربية للمقارنة
+function arNorm(s) {
+  return String(s || '').replace(/[ً-ْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+    .replace(/^(د|أ|ا|م|ع)\.\s*/, '').replace(/\s+/g, ' ').trim();
+}
+function arTokens(s) { return arNorm(s).split(' ').filter(Boolean).map(t => t.replace(/^ال/, '')); }
+async function sisRead(inp) {
+  const f = inp.files && inp.files[0]; if (!f) return;
+  const out = $('sisOut'); out.innerHTML = '<p><span class="spinner"></span> جارٍ قراءة الملف...</p>';
+  try {
+    await loadScriptOnce('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '', raw: false });
+    const col = (r, names) => { for (const n of names) for (const k of Object.keys(r)) if (norm(k) === n) return norm(r[k]); return ''; };
+    const recs = rows.map(r => ({
+      sis: col(r, ['معرف المقرر']), term: col(r, ['الفصل الدراسي']), sec: col(r, ['الشعبة']).toUpperCase(),
+      subj: col(r, ['مجال التخصص']).toUpperCase(), cat: col(r, ['رقم الكتالوج']), name: col(r, ['اسم المقرر']),
+      loc: col(r, ['الموقع']).toUpperCase(), teacher: col(r, ['الأسم', 'الاسم'])
+    })).filter(r => r.sis && r.teacher);
+    if (!recs.length) throw new Error('لم أجد في الملف الأعمدة المتوقعة (معرف المقرر، الشعبة، الأسم...). تأكد أنه كشف الجدول الدراسي من «سجلات».');
+    const [doctors, courses, links, terms] = await Promise.all([
+      q(sb.from('doctors').select('id,name,section,sis_names,active').order('name')),
+      q(sb.from('courses').select('id,name,code,sis_course_id,coordinator_id').eq('term_id', SEL_TERM)),
+      q(sb.from('course_doctors').select('course_id,doctor_id,courses!inner(term_id)').eq('courses.term_id', SEL_TERM)),
+      q(sb.from('terms').select('id,sis_term_code').eq('id', SEL_TERM))
+    ]);
+    // تجميع: مقرر ← أستاذ ← شعب
+    const byCourse = {};
+    recs.forEach(r => {
+      const c = byCourse[r.sis] || (byCourse[r.sis] = { sis_id: r.sis, code: (r.subj + ' ' + r.cat).trim(), name: r.name, teachers: {} });
+      const t = c.teachers[r.teacher] || (c.teachers[r.teacher] = { sis_name: r.teacher, gender: '', sections: [] });
+      const parent = /^[MF]\d[A-Z]\d+$/.test(r.sec) ? r.sec.slice(0, 3) : '';
+      if (!t.sections.some(x => x.code === r.sec)) t.sections.push({ code: r.sec, parent: parent, location: r.loc });
+      if (/F$/.test(r.loc) || /^F/.test(r.sec)) t.gender = 'نساء'; else if (/M$/.test(r.loc) || /^M/.test(r.sec)) t.gender = 'رجال';
+    });
+    // مطابقة الأسماء
+    const active = doctors.filter(d => d.active);
+    const matchName = (sisName, gender) => {
+      const ex = active.filter(d => (d.sis_names || []).some(n => norm(n) === norm(sisName)));
+      if (ex.length === 1) return { id: ex[0].id, how: 'محفوظ من قبل' };
+      const st = arTokens(sisName);
+      const cand = active.filter(d => {
+        if (gender && d.section && d.section !== gender) return false;
+        const pt = arTokens(d.name); if (!pt.length) return false;
+        return pt[0] === st[0] && pt.slice(1).every(x => st.indexOf(x) !== -1);
+      });
+      if (cand.length === 1) return { id: cand[0].id, how: 'بالاسم' };
+      return { id: '', how: cand.length ? 'أكثر من احتمال' : 'لم يُعرف', cand: cand.map(d => d.id) };
+    };
+    const list = Object.values(byCourse).sort((a, b) => a.code.localeCompare(b.code));
+    list.forEach(c => {
+      const ex = courses.find(x => x.sis_course_id === c.sis_id) ||
+                 courses.find(x => !x.sis_course_id && norm(x.code).replace(/\s/g, '').toUpperCase() === c.code.replace(/\s/g, '').toUpperCase());
+      c.existing = ex || null;
+      c.teachers = Object.values(c.teachers).map(t => Object.assign(t, matchName(t.sis_name, t.gender)));
+    });
+    const fileTerm = recs[0].term, savedTerm = terms[0] && terms[0].sis_term_code;
+    SIS = { file: f.name, term: fileTerm, savedTerm, list, doctors: active, courses, links, filter: '' };
+    sisDraw();
+  } catch (e) { out.innerHTML = '<p class="err">' + esc(e.message || String(e)) + '</p>'; }
+}
+function sisDocOptions(t) {
+  const pool = SIS.doctors.filter(d => !t.gender || !d.section || d.section === t.gender);
+  return '<option value="">+ أستاذ جديد باسم «' + esc(t.sis_name) + '»</option>' +
+    pool.map(d => '<option value="' + d.id + '"' + (d.id === t.id ? ' selected' : '') + '>' + esc(d.name) + '</option>').join('');
+}
+function sisRemovals(c) {
+  if (!c.existing) return [];
+  const keep = new Set(c.teachers.map(t => t.id).filter(Boolean));
+  return SIS.links.filter(l => l.course_id === c.existing.id && !keep.has(l.doctor_id))
+    .map(l => SIS.doctors.find(d => d.id === l.doctor_id) || { id: l.doctor_id, name: '(موقوف)' });
+}
+function sisDraw() {
+  const S = SIS, list = S.list.filter(c => !S.filter || c.sis_id === S.filter);
+  const unknown = list.reduce((n, c) => n + c.teachers.filter(t => !t.id).length, 0);
+  const newC = list.filter(c => !c.existing).length;
+  const missing = S.filter ? [] : S.courses.filter(x => !S.list.some(c => c.existing && c.existing.id === x.id));
+  let h = '';
+  if (S.savedTerm && S.savedTerm !== S.term) h += '<div class="notice bad">الملف لفصل «' + esc(S.term) + '»، وهذا الفصل في المنصة مربوط بالرمز «' + esc(S.savedTerm) + '». تأكد أنك اخترت الفصل الصحيح من أعلى الصفحة.</div>';
+  h += '<div class="row" style="align-items:flex-end"><div><label>ما تريد استيراده</label><select onchange="SIS.filter=this.value; sisDraw()">' +
+    '<option value="">كل المقررات (' + S.list.length + ')</option>' +
+    S.list.map(c => '<option value="' + esc(c.sis_id) + '"' + (S.filter === c.sis_id ? ' selected' : '') + '>' + esc(c.code + ' — ' + c.name) + '</option>').join('') + '</select></div></div>';
+  h += '<div class="notice info" style="margin-top:10px">في الملف: ' + list.length + ' مقرر، منها ' + newC + ' جديد. ' +
+    (unknown ? '<b>وفيه ' + unknown + ' اسمًا لم تعرفه المنصة بيقين، فاختر لكل منها في الجدول.</b>' : 'وعُرف الأساتذة كلهم.') + '</div>';
+  h += '<div class="table-wrap"><table><thead><tr><th>المقرر</th><th>الاسم في «سجلات»</th><th>عضو هيئة التدريس في المنصة</th><th>الشعب</th></tr></thead><tbody>' +
+    list.map(c => c.teachers.map((t, i) => '<tr>' +
+      (i === 0 ? '<td rowspan="' + c.teachers.length + '"><b>' + esc(c.code) + '</b><br>' + esc(c.name) + '<br>' +
+        (c.existing ? '<span class="badge b-ok">موجود</span>' : '<span class="badge b-info">جديد</span>') +
+        sisRemovals(c).map(d => '<label style="display:flex;gap:6px;align-items:center;margin-top:6px;color:var(--ink)"><input type="checkbox" class="sisRm" data-c="' + c.existing.id + '" data-d="' + d.id + '"> إزالة ' + esc(d.name) + ' منه</label>').join('') + '</td>' : '') +
+      '<td>' + esc(t.sis_name) + '<div class="muted">' + esc(sec(t.gender)) + '</div></td>' +
+      '<td><select data-sis="' + esc(c.sis_id) + '" data-n="' + i + '" onchange="sisPick(this)"' + (t.id ? '' : ' style="border-color:#c0392b"') + '>' + sisDocOptions(t) + '</select>' +
+        '<div class="muted">' + (t.id ? (t.how === 'محفوظ من قبل' ? 'عُرف من استيراد سابق' : t.how === 'بالاسم' ? 'عُرف بالاسم' : 'اخترته أنت') : (t.how === 'أكثر من احتمال' ? 'أكثر من احتمال، فاختر' : 'لم يُعرف: اختر من القائمة، أو اتركه أستاذًا جديدًا')) + '</div></td>' +
+      '<td dir="ltr" style="text-align:right">' + t.sections.map(x => esc(x.code)).join('، ') + '</td></tr>').join('')).join('') +
+    '</tbody></table></div>';
+  if (missing.length) h += '<div class="notice warn" style="margin-top:10px"><b>مقررات في المنصة ليست في الملف (' + missing.length + '):</b> ' +
+    missing.map(x => esc((x.code || '') + ' ' + x.name)).join('، ') + '. لا يُحذف منها شيء، فإن لم تعد تُدرَّس فأوقفها من تبويب «المقررات».</div>';
+  h += '<div style="margin-top:12px"><button class="btn-primary" onclick="sisApply(this)">حفظ الاستيراد</button></div>';
+  $('sisOut').innerHTML = h;
+}
+function sisPick(el) {
+  const c = SIS.list.find(x => x.sis_id === el.dataset.sis), t = c.teachers[+el.dataset.n];
+  t.id = el.value; t.how = 'اختيار'; sisDraw();
+}
+async function sisApply(btn) {
+  const list = SIS.list.filter(c => !SIS.filter || c.sis_id === SIS.filter);
+  const newT = [];
+  list.forEach(c => c.teachers.forEach(t => { if (!t.id) newT.push(t.sis_name); }));
+  const rm = [...document.querySelectorAll('.sisRm:checked')].map(x => ({ course_id: x.dataset.c, doctor_id: x.dataset.d }));
+  if (!confirm('سيُحفظ ' + list.length + ' مقرر' + (newT.length ? '، ويُضاف ' + newT.length + ' أستاذ جديد' : '') + (rm.length ? '، ويُزال ' + rm.length + ' ربط' : '') + '. هل تريد المتابعة؟')) return;
+  btn.disabled = true; btn.textContent = 'جارٍ الحفظ...';
+  const shortName = n => { const p = norm(n).split(' '); return p.length > 2 ? p[0] + ' ' + p[p.length - 1] : norm(n); };
+  const payload = { term_code: SIS.term, file_name: SIS.file, remove: rm,
+    courses: list.map(c => ({ sis_id: c.sis_id, code: c.code, name: c.name,
+      teachers: c.teachers.map(t => ({ doctor_id: t.id || null, sis_name: t.sis_name, new_name: shortName(t.sis_name), new_section: t.gender, sections: t.sections })) })) };
+  try {
+    const r = await q(sb.rpc('admin_sis_apply', { p_term: SEL_TERM, p_payload: payload }));
+    $('sisOut').innerHTML = '<div class="notice good"><b>تم الاستيراد.</b> مقررات جديدة: ' + r.courses + '، وأساتذة جدد: ' + r.doctors +
+      '، وروابط جديدة بين أستاذ ومقرر: ' + r.links + '، وشعب: ' + r.sections + (r.removed ? '، وأُزيل ' + r.removed + ' ربط' : '') + '.</div>' +
+      '<p>الخطوة التالية: حدّد منسق كل مقرر له أستاذان فأكثر من تبويب «المقررات»' + (r.doctors ? '، وأنشئ رموز الأساتذة الجدد من تبويب «أعضاء هيئة التدريس»' : '') + '.</p>';
+    SIS = null;
+  } catch (e) { btn.disabled = false; btn.textContent = 'حفظ الاستيراد'; toast(errMsg(e), 6000); }
+}
+
+// =====================================================
 // الإدخال الجماعي
 // =====================================================
 let IMPORT_ROWS = [];
 async function loadImport() {
-  $('tab-import').innerHTML = '<div class="card"><h2>إدخال أعضاء هيئة التدريس والمقررات دفعة واحدة</h2>' +
+  $('tab-import').innerHTML = sisCard() + '<div class="card"><h2>إدخال يدوي: أعضاء هيئة التدريس والمقررات دفعة واحدة</h2>' +
     '<p class="notice info">تُدخل المقررات في فصل: <b>' + esc(termOf(SEL_TERM).name || '') + '</b>. ولإدخالها في فصل آخر اختره من أعلى الصفحة.</p>' +
     '<p>جهّز في إكسل جدولًا بهذه الأعمدة بالترتيب، كل سطر فيه عضو ومقرر واحد:</p>' +
     '<div class="table-wrap"><table><thead><tr><th>اسم عضو هيئة التدريس</th><th>البريد</th><th>الشطر (رجال/نساء)</th><th>اسم المقرر</th><th>رمز المقرر</th></tr></thead></table></div>' +

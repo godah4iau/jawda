@@ -307,3 +307,4 @@ tr:hover td { background: #f9faf7; }
 .rp-clo .btn-danger{justify-self:start}
 .rp-draft{font-size:13px;color:#555;margin-inline-start:6px}
 .checks{list-style:none;padding:0;margin:0 0 12px;line-height:2}.checks li.ok{color:#1e8e5a}.checks li.no{color:#c0392b;font-weight:600}
+.late-days{color:#c0392b;font-weight:600}

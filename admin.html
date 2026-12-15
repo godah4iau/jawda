@@ -8,7 +8,7 @@
 <link rel="icon" href="logo.svg?v=4" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600&family=Reem+Kufi:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body data-prefix="لوحة الإدارة — " data-fixed-tag="1">
@@ -1023,7 +1023,8 @@ function drawReports() {
       '<td>' + (r.is_coordinator || !r.coordinator ? 'لجنة الجودة' : esc(r.coordinator)) + '</td>' +
       '<td>' + Report.badge(r.status) + (r.status === 'changes' && r.review_note ? '<div class="muted">' + esc(r.review_note) + '</div>' : '') + '</td>' +
       '<td>' + fmtDate(r.updated_at) + '</td>' +
-      '<td>' + (r.status !== 'none' ? '<button class="btn-sm" onclick="adminOpenReport(\'' + r.course_id + '\', \'' + r.doctor_id + '\')">عرض</button>' : '') + '</td></tr>').join('') +
+      '<td style="white-space:nowrap">' + (r.status !== 'none' ? '<button class="btn-sm" onclick="adminOpenReport(\'' + r.course_id + '\', \'' + r.doctor_id + '\')">عرض</button>' +
+        (isViewer() ? '' : ' <button class="btn-sm btn-danger" onclick="adminDeleteReport(\'' + r.course_id + '\', \'' + r.doctor_id + '\', this)">حذف</button>') : '') + '</td></tr>').join('') +
     '</tbody></table>' : '<p class="muted">لا توجد نتائج.</p>';
 }
 async function adminOpenReport(courseId, doctorId) {
@@ -1042,6 +1043,15 @@ async function adminOpenReport(courseId, doctorId) {
         '<div class="auto"><button onclick="Report.print(RPA)">طباعة</button></div>' +
         '<div class="auto"><button onclick="closeModal()">إغلاق</button></div></div>', true);
   } catch (e) { toast(errMsg(e), 5000); }
+}
+async function adminDeleteReport(courseId, doctorId, btn) {
+  if (!confirm('هل تريد حذف هذا التقرير المكتوب في المنصة؟ لا يمكن استرجاعه، والملف المرفوع في خانة الأستاذ يبقى كما هو.')) return;
+  btn.disabled = true;
+  try {
+    const r = await q(sb.rpc('admin_report_delete', { p_course_id: courseId, p_doctor_id: doctorId }));
+    if (!r || !r.ok) throw new Error('تعذّر الحذف');
+    toast('حُذف التقرير'); loadReports();
+  } catch (e) { btn.disabled = false; toast(e.message || errMsg(e), 5000); }
 }
 async function adminReviewReport(status) {
   let note = null;
